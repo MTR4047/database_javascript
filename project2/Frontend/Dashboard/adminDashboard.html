@@ -5,6 +5,147 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <link rel="stylesheet" href="../Stylesheets/stylesheets.css">
     <title>Admin Dashboard</title>
+    <style>
+        #admin-dashboard {
+            display: flex;
+            flex-direction: column;
+            gap: 0.25rem;
+            max-width: 1200px;
+            margin: 1rem auto;
+            padding: 0 1rem;
+        }
+
+        .dashboard-utility-bar {
+            display: flex;
+            flex-wrap: wrap;
+            justify-content: space-between;
+            align-items: center;
+            gap: 0.5rem;
+            padding: 0.5rem 0.75rem;
+            margin-bottom: 0.25rem;
+            background-color: var(--bg-surface, #ffffff);
+            border: 1px solid var(--border-color, #dcdcdc);
+            border-radius: 6px;
+        }
+
+        .dashboard-board {
+            background-color: var(--bg-surface, #ffffff);
+            border: 1px solid var(--border-color, #dcdcdc);
+            border-radius: 6px;
+            overflow: hidden;
+        }
+
+        .dashboard-board[open] {
+            border-color: var(--accent-color, #4a6fa5);
+        }
+
+        .board-summary {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 1rem;
+            padding: 0.75rem 1rem;
+            cursor: pointer;
+            list-style: none;
+            background-color: var(--bg-subtle, #f8f9fa);
+        }
+
+        .board-summary::-webkit-details-marker {
+            display: none;
+        }
+
+        .board-summary::after {
+            content: "▾";
+            font-size: 0.9rem;
+            color: var(--text-muted, #6b7280);
+            flex-shrink: 0;
+        }
+
+        .dashboard-board[open] > .board-summary::after {
+            content: "▴";
+        }
+
+        .board-title {
+            font-weight: 600;
+            color: var(--text-primary, #1f2937);
+        }
+
+        .board-tagline {
+            font-size: 0.875rem;
+            color: var(--text-muted, #6b7280);
+            margin-right: auto;
+        }
+
+        .board-details {
+            padding: 0.875rem 1rem 1rem;
+            border-top: 1px solid var(--border-color, #e5e7eb);
+            display: flex;
+            flex-direction: column;
+            gap: 0.75rem;
+        }
+
+        .board-toolbar {
+            display: flex;
+            flex-wrap: wrap;
+            justify-content: space-between;
+            align-items: center;
+            gap: 0.75rem;
+        }
+
+        .board-filters,
+        .pagination-controls {
+            display: flex;
+            align-items: center;
+            gap: 0.5rem;
+        }
+
+        .page-indicator {
+            font-size: 0.875rem;
+            font-weight: 500;
+            color: var(--text-muted, #4b5563);
+            padding: 0 0.25rem;
+        }
+
+        .table-container {
+            width: 100%;
+            overflow-x: auto;
+        }
+
+        .dashboard-table {
+            width: 100%;
+            border-collapse: collapse;
+            font-variant-numeric: tabular-nums;
+        }
+
+        .dashboard-table th,
+        .dashboard-table td {
+            padding: 0.55rem 0.75rem;
+            text-align: left;
+            border-bottom: 1px solid var(--border-color, #e5e7eb);
+        }
+
+        .dashboard-table th {
+            font-size: 0.85rem;
+            font-weight: 600;
+            background-color: var(--bg-subtle, #f8f9fa);
+        }
+
+        .dashboard-table tbody tr:hover {
+            background-color: var(--bg-hover, #f3f4f6);
+        }
+
+        .dashboard-table a {
+            color: var(--accent-color, #2563eb);
+            text-decoration: underline;
+        }
+
+        .table-empty-state {
+            margin: 0;
+            padding: 0.75rem 0;
+            color: var(--text-muted, #6b7280);
+            font-size: 0.9rem;
+        }
+    </style>
 </head>
 <body>
     <header id="app-header" class="site-header">
@@ -17,15 +158,266 @@
                 Hello, <span id="header-client-name">Guest</span>
             </div>
             <div class="user-actions">
+                <button type="button" id="dashboard-btn" class="btn-secondary">Dashboard</button>
                 <button type="button" id="sign-out-btn" class="btn-secondary">Sign Out</button>
             </div>
         </div>
     </header>
-    <hr class="header-divider">
-    
+    <hr class="header-divider"></hr>
 
     <main id="admin-dashboard">
-        <section id="dashboard-boards" aria-label="Analytics Boards"></section>
+        <div class="dashboard-utility-bar">
+            <div class="board-filters">
+                <button type="button" id="expand-all-btn">Expand All</button>
+                <button type="button" id="collapse-all-btn">Collapse All</button>
+            </div>
+            <div class="board-filters">
+                <label for="quick-jump-select">Jump to Report</label>
+                <select id="quick-jump-select">
+                    <option value="">Select a board...</option>
+                    <option value="1">1. Best Customers</option>
+                    <option value="2">2. Window Shoppers</option>
+                    <option value="3">3. This Month's Flooring Sales</option>
+                    <option value="4">4. Registered but Inactive Clients</option>
+                    <option value="5">5. Largest Flooring Project</option>
+                    <option value="6">6. Most Popular Flooring Materials</option>
+                    <option value="7">7. Material Cost Analysis</option>
+                    <option value="8">8. Overdue Bills</option>
+                    <option value="9">9. Problem Customers</option>
+                    <option value="10">10. Excellent Customers</option>
+                </select>
+            </div>
+        </div>
+
+        <!-- Board 1: Best Customers -->
+        <details class="dashboard-board" data-query="1" open>
+            <summary class="board-summary">
+                <span class="board-title">1. Best Customers</span>
+                <span class="board-tagline">Clients ranked by total amount spent on completed and paid flooring projects.</span>
+            </summary>
+            <div class="board-details">
+                <div class="board-toolbar">
+                    <div class="board-filters"></div>
+                    <div class="pagination-controls" id="board-1-pagination">
+                        <button type="button" class="btn-refresh">Refresh</button>
+                        <button type="button" class="btn-prev" disabled>Previous</button>
+                        <span class="page-indicator">Page 1</span>
+                        <button type="button" class="btn-next">Next</button>
+                    </div>
+                </div>                
+                <div class="table-container" id="board-1-table"></div>
+            </div>
+        </details>
+
+        <!-- Board 2: Window Shoppers -->
+        <details class="dashboard-board" data-query="2">
+            <summary class="board-summary">
+                <span class="board-title">2. Window Shoppers</span>
+                <span class="board-tagline">Clients with 3 or more flooring requests who have never accepted a quote.</span>
+            </summary>
+            <div class="board-details">                
+                <div class="board-toolbar">
+                    <div class="board-filters"></div>
+                    <div class="pagination-controls" id="board-2-pagination">
+                        <button type="button" class="btn-refresh">Refresh</button>
+                        <button type="button" class="btn-prev" disabled>Previous</button>
+                        <span class="page-indicator">Page 1</span>
+                        <button type="button" class="btn-next">Next</button>
+                    </div>
+                </div>
+                <div class="table-container" id="board-2-table"></div>
+            </div>
+        </details>
+
+        <!-- Board 3: This Month's Flooring Sales -->
+        <details class="dashboard-board" data-query="3">
+            <summary class="board-summary">
+                <span class="board-title">3. This Month's Flooring Sales</span>
+                <span class="board-tagline">Accepted flooring quotes for a selected month and year.</span>
+            </summary>
+            <div class="board-details">
+                <div class="board-toolbar">
+                    <div class="board-filters">
+                        <label>
+                            Month
+                            <select id="board-3-month">
+                                <option value="1">January</option>
+                                <option value="2">February</option>
+                                <option value="3">March</option>
+                                <option value="4">April</option>
+                                <option value="5">May</option>
+                                <option value="6">June</option>
+                                <option value="7">July</option>
+                                <option value="8">August</option>
+                                <option value="9">September</option>
+                                <option value="10">October</option>
+                                <option value="11">November</option>
+                                <option value="12">December</option>
+                            </select>
+                        </label>
+                        <label>
+                            Year
+                            <input type="number" id="board-3-year" min="2000" max="2100">
+                        </label>
+                    </div>
+                    <div class="pagination-controls" id="board-3-pagination">
+                        <button type="button" class="btn-refresh">Refresh</button>
+                        <button type="button" class="btn-prev" disabled>Previous</button>
+                        <span class="page-indicator">Page 1</span>
+                        <button type="button" class="btn-next">Next</button>
+                    </div>
+                </div>
+                <div class="table-container" id="board-3-table"></div>
+            </div>
+        </details>
+
+        <!-- Board 4: Registered but Inactive Clients -->
+        <details class="dashboard-board" data-query="4">
+            <summary class="board-summary">
+                <span class="board-title">4. Registered but Inactive Clients</span>
+                <span class="board-tagline">Registered clients who have never submitted a flooring request.</span>
+            </summary>
+            <div class="board-details">
+                <div class="board-toolbar">
+                    <div class="board-filters"></div>
+                    <div class="pagination-controls" id="board-4-pagination">
+                        <button type="button" class="btn-refresh">Refresh</button>
+                        <button type="button" class="btn-prev" disabled>Previous</button>
+                        <span class="page-indicator">Page 1</span>
+                        <button type="button" class="btn-next">Next</button>
+                    </div>
+                </div>
+                <div class="table-container" id="board-4-table"></div>
+            </div>
+        </details>
+
+        <!-- Board 5: Largest Flooring Project -->
+        <details class="dashboard-board" data-query="5">
+            <summary class="board-summary">
+                <span class="board-title">5. Largest Flooring Project</span>
+                <span class="board-tagline">Completed flooring project(s) with the largest total installed square footage.</span>
+            </summary>
+            <div class="board-details">
+                <div class="board-toolbar">
+                    <div class="board-filters"></div>
+                    <div class="pagination-controls" id="board-5-pagination">
+                        <button type="button" class="btn-refresh">Refresh</button>
+                        <button type="button" class="btn-prev" disabled>Previous</button>
+                        <span class="page-indicator">Page 1</span>
+                        <button type="button" class="btn-next">Next</button>
+                    </div>
+                </div>
+                <div class="table-container" id="board-5-table"></div>
+            </div>
+        </details>
+
+        <!-- Board 6: Most Popular Flooring Materials -->
+        <details class="dashboard-board" data-query="6">
+            <summary class="board-summary">
+                <span class="board-title">6. Most Popular Flooring Materials</span>
+                <span class="board-tagline">Total installed square footage grouped by product or flooring category.</span>
+            </summary>
+            <div class="board-details">
+                <div class="board-toolbar">
+                    <div class="board-filters">
+                        <label>
+                            Group By
+                            <select id="board-6-group-by">
+                                <option value="product">Flooring Products</option>
+                                <option value="category">Materials (Categories)</option>
+                            </select>
+                        </label>
+                    </div>
+                    <div class="pagination-controls" id="board-6-pagination">
+                        <button type="button" class="btn-refresh">Refresh</button>
+                        <button type="button" class="btn-prev" disabled>Previous</button>
+                        <span class="page-indicator">Page 1</span>
+                        <button type="button" class="btn-next">Next</button>
+                    </div>
+                </div>
+                <div class="table-container" id="board-6-table"></div>
+            </div>
+        </details>
+
+        <!-- Board 7: Material Cost Analysis -->
+        <details class="dashboard-board" data-query="7">
+            <summary class="board-summary">
+                <span class="board-title">7. Material Cost Analysis</span>
+                <span class="board-tagline">Completed projects where actual material used exceeded estimated quantity by at least 10%.</span>
+            </summary>
+            <div class="board-details">
+                <div class="board-toolbar">
+                    <div class="board-filters"></div>
+                    <div class="pagination-controls" id="board-7-pagination">
+                        <button type="button" class="btn-refresh">Refresh</button>
+                        <button type="button" class="btn-prev" disabled>Previous</button>
+                        <span class="page-indicator">Page 1</span>
+                        <button type="button" class="btn-next">Next</button>
+                    </div>
+                </div>
+                <div class="table-container" id="board-7-table"></div>
+            </div>
+        </details>
+
+        <!-- Board 8: Overdue Bills -->
+        <details class="dashboard-board" data-query="8">
+            <summary class="board-summary">
+                <span class="board-title">8. Overdue Bills</span>
+                <span class="board-tagline">Unpaid or disputed bills outstanding for more than 7 days.</span>
+            </summary>
+            <div class="board-details">
+                <div class="board-toolbar">
+                    <div class="board-filters"></div>
+                    <div class="pagination-controls" id="board-8-pagination">
+                        <button type="button" class="btn-refresh">Refresh</button>
+                        <button type="button" class="btn-prev" disabled>Previous</button>
+                        <span class="page-indicator">Page 1</span>
+                        <button type="button" class="btn-next">Next</button>
+                    </div>
+                </div>
+                <div class="table-container" id="board-8-table"></div>
+            </div>
+        </details>
+
+        <!-- Board 9: Problem Customers -->
+        <details class="dashboard-board" data-query="9">
+            <summary class="board-summary">
+                <span class="board-title">9. Problem Customers</span>
+                <span class="board-tagline">Clients with at least 2 overdue bills who never paid an overdue bill within 7 days after becoming overdue.</span>
+            </summary>
+            <div class="board-details">
+                <div class="board-toolbar">
+                    <div class="board-filters"></div>
+                    <div class="pagination-controls" id="board-9-pagination">
+                        <button type="button" class="btn-refresh">Refresh</button>
+                        <button type="button" class="btn-prev" disabled>Previous</button>
+                        <span class="page-indicator">Page 1</span>
+                        <button type="button" class="btn-next">Next</button>
+                    </div>
+                </div>
+                <div class="table-container" id="board-9-table"></div>
+            </div>
+        </details>
+
+        <!-- Board 10: Excellent Customers -->
+        <details class="dashboard-board" data-query="10">
+            <summary class="board-summary">
+                <span class="board-title">10. Excellent Customers</span>
+                <span class="board-tagline">Clients who paid every bill within 24 hours of generation (at least one paid bill required).</span>
+            </summary>
+            <div class="board-details">
+                <div class="board-toolbar">
+                    <div class="board-filters"></div>
+                    <div class="pagination-controls" id="board-10-pagination">
+                        <button type="button" class="btn-refresh">Refresh</button>
+                        <button type="button" class="btn-prev" disabled>Previous</button>
+                        <span class="page-indicator">Page 1</span>
+                        <button type="button" class="btn-next">Next</button>
+                    </div>
+                </div>
+                <div class="table-container" id="board-10-table"></div>
+            </div>
+        </details>
     </main>
 
     <script type="module" src="./adminDashboard.js"></script>

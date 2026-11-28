@@ -1,5 +1,5 @@
 import { ADDRESS_TC, CLIENT_TC, US_States, userID_alias } from "../Public/constants.js";
-import { fetchActiveRole, removeSessionStorageContents, signOutBackend, SSID_USER_ID, SSID_USER_LAST_ACTIVE, SSID_USER_TOKEN } from "../Public/sessionMGMT.js";
+import { fetchActiveRole, getDashboardUrl, removeSessionStorageContents, signOutBackend, SSID_USER_ID, SSID_USER_LAST_ACTIVE, SSID_USER_TOKEN } from "../Public/sessionMGMT.js";
 
 const loginForm = document.querySelector('#user-sign-in');
 const registerForm = document.querySelector('#register-button');
@@ -36,12 +36,6 @@ function formatCardExpiryParts(mmValue, yyValue)
     return `${mm}/${yy}`;
 }
 
-const ROLE_DASHBOARD_MAP = Object.freeze({
-    [ROLES.CLIENT]: 'clientDashboard.html',
-    [ROLES.ADMIN]: 'adminDashboard.html'
-});
-
-function getDashboardUrl(role) { return ROLE_DASHBOARD_MAP[role] ?? 'clientDashboard.html'; }
 function clearErrors() { if (loginErrorMsg) loginErrorMsg.textContent = ''; if (registerErrorMsg) registerErrorMsg.textContent = ''; }
 function showLoginError(msg) { if (loginErrorMsg) loginErrorMsg.textContent = msg; }
 function showRegisterError(msg) { if (registerErrorMsg) registerErrorMsg.textContent = msg; }

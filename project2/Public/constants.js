@@ -107,6 +107,19 @@ export const CLIENT_TC = Object.freeze({
     phoneNumber: "phoneNumber", email: userID_alias, username: userID_alias,
     cardNumber: "cardNumber", cardCVV: "cardCVV", cardExpiration: "cardExpiration"
 });
+
+export const CLIENT_TC_ALIAS = Object.freeze({
+    [CLIENT_TC.clientID]: "Client ID", 
+    [CLIENT_TC.addressID]: "Address ID",    
+    [CLIENT_TC.firstName]: "First Name", 
+    [CLIENT_TC.lastName]: "Last Name", 
+    [CLIENT_TC.passwordHash]: "Password Hash", 
+    [CLIENT_TC.phoneNumber]: "Phone Number", 
+    [CLIENT_TC.email]: userID_alias.toUpperCase(), 
+    [CLIENT_TC.cardNumber]: "Card Number", 
+    [CLIENT_TC.cardCVV]: "Card CVV", 
+    [CLIENT_TC.cardExpiration]: "Card Expiration"
+});
 // #endregion
 
 // #region ADDRESS TABLE
@@ -114,6 +127,14 @@ export const ADDRESS_TN = "Address";
 export const ADDRESS_TC =  Object.freeze({
     addressID: "addressID",
     street: "street", city: "city", state: "state", postalCode: "postalCode"
+});
+
+export const ADDRESS_TC_ALIAS = Object.freeze({
+    [ADDRESS_TC.addressID]: "Address ID",
+    [ADDRESS_TC.street]: "Street", 
+    [ADDRESS_TC.city]: "City", 
+    [ADDRESS_TC.state]: "State", 
+    [ADDRESS_TC.postalCode]: "Postal Code"
 });
 
 export const US_States = new Map([

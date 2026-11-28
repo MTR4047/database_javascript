@@ -295,7 +295,10 @@ Object.freeze(ADMIN_DASHBOARD_ACTIONS);
 /* EXAMPLE USE on the FRONTEND, note how we send in the page number 
 fetch('/search/Dashboard/1/1', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 
+        'Content-Type': 'application/json',
+        'user-session-token': ${token},
+    },
     body: JSON.stringify({
         params: {}
     })

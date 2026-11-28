@@ -30,7 +30,6 @@ body {
     background-color: var(--bg-color);
     color: var(--text-color);
     line-height: 1.5;
-    padding: 1.5rem;
 }
 
 /* ==========================================
@@ -286,7 +285,103 @@ tr:hover {
 }
 
 .header-divider {
-    border: none;
-    border-bottom: 1px solid var(--border-color, #e0e0e0);
+    border: 2.5px;
+    border-bottom: 2.5px solid var(--border-color, #e0e0e0);
     margin: 0;
+}
+
+#admin-dashboard {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    max-width: 1200px;
+    margin: 1rem auto;
+    padding: 0 1rem;
+}
+
+.dashboard-board {
+    background-color: var(--bg-surface, #ffffff);
+    border: 1px solid var(--border-color, #dcdcdc);
+    border-radius: 6px;
+    overflow: hidden;
+}
+
+.dashboard-board[open] {
+    border-color: var(--accent-color, #4a6fa5);
+}
+
+.board-summary {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 1rem;
+    padding: 0.75rem 1rem;
+    cursor: pointer;
+    list-style: none;
+    background-color: var(--bg-subtle, #f8f9fa);
+}
+
+.board-summary::-webkit-details-marker {
+    display: none;
+}
+
+.board-title {
+    font-weight: 600;
+    color: var(--text-primary, #1f2937);
+}
+
+.board-tagline {
+    font-size: 0.875rem;
+    color: var(--text-muted, #6b7280);
+}
+
+.board-details {
+    padding: 0.875rem 1rem 1rem;
+    border-top: 1px solid var(--border-color, #e5e7eb);
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+}
+
+.board-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.75rem;
+}
+
+.board-filters,
+.pagination-controls {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+}
+
+.table-container {
+    width: 100%;
+    overflow-x: auto;
+}
+
+.dashboard-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-variant-numeric: tabular-nums;
+}
+
+.dashboard-table th,
+.dashboard-table td {
+    padding: 0.55rem 0.75rem;
+    text-align: left;
+    border-bottom: 1px solid var(--border-color, #e5e7eb);
+}
+
+.dashboard-table th {
+    font-size: 0.85rem;
+    font-weight: 600;
+    background-color: var(--bg-subtle, #f8f9fa);
+}
+
+.dashboard-table tbody tr:hover {
+    background-color: var(--bg-hover, #f3f4f6);
 }

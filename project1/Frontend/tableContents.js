@@ -492,4 +492,3 @@ document.addEventListener('DOMContentLoaded', () => {
     pager?.querySelector('.next-btn').addEventListener('click', () => runSearch(currentSearchPage + 1));
 });
 // #endregion Search panel
-
