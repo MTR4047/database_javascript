@@ -1,5 +1,6 @@
-import { ADDRESS_TC, CLIENT_TC, FLOORING_REQUEST_TC } from "../../Public/constants.js";
+import { ADDRESS_TC, BILL_TC_ALIAS, CLIENT_TC, CLIENT_TC_ALIAS, FLOORING_PRODUCT_TC_ALIAS, FLOORING_REQUEST_TC, FLOORING_REQUEST_TC_ALIAS, INSTALLATION_ORDER_TC_ALIAS, QUOTE_TC_ALIAS } from "../../Public/constants.js";
 import { fetchActiveRole, getDashboardUrl, removeSessionStorageContents, ROLES, setupHeaderUI, signOutBackend, SSID_USER_ID, SSID_USER_TOKEN } from "../../Public/sessionMGMT.js";
+import { updatePaginationUI } from "../Stylesheets/generalUIElements.js";
 
 // If not a contractor, cannot access this page
 async function checkExistingSession() 
@@ -44,8 +45,14 @@ const idElementAlloc = new Map([
 function formatHeaderLabel(columnKey, aliasMap = {}) 
 {
     if (aliasMap[columnKey]) return aliasMap[columnKey];
-    return columnKey
-        .replace(/([A-Z])/g, ' $1')
+
+    return String(columnKey)
+        .replace(/_/g, ' ')
+        .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+        .replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2')
+        .replace(/\bId\b/gi, 'ID')
+        .replace(/\bSq\s*Ft\b/gi, 'Sq Ft')
+        .trim()
         .replace(/^./, (ch) => ch.toUpperCase());
 }
 
@@ -124,29 +131,29 @@ window.addEventListener('DOMContentLoaded', () => {
 // #region Dashboard Query
 // Per-board configuration for load-on-demand execution
 const BOARD_CONFIGS = [
-    { queryNumber: 1 },
-    { queryNumber: 2 },
+    { queryNumber: 1,   aliasMap: { ...CLIENT_TC_ALIAS, ...INSTALLATION_ORDER_TC_ALIAS, ...BILL_TC_ALIAS } },
+    { queryNumber: 2,   aliasMap: { ...CLIENT_TC_ALIAS, ...FLOORING_REQUEST_TC_ALIAS } },
     {
-        queryNumber: 3,
+        queryNumber: 3, aliasMap: { ...CLIENT_TC_ALIAS, ...ADDRESS_TC_ALIAS, ...FLOORING_REQUEST_TC_ALIAS, ...QUOTE_TC_ALIAS },
         getParams: () => ({
             month: Number(document.querySelector('#board-3-month')?.value),
             year: Number(document.querySelector('#board-3-year')?.value)
         }),
         filterSelectors: ['#board-3-month', '#board-3-year']
     },
-    { queryNumber: 4 },
-    { queryNumber: 5 },
+    { queryNumber: 4,   aliasMap: { ...CLIENT_TC_ALIAS } },
+    { queryNumber: 5,   aliasMap: { ...CLIENT_TC_ALIAS, ...FLOORING_REQUEST_TC_ALIAS, ...INSTALLATION_ORDER_TC_ALIAS, ...QUOTE_TC_ALIAS, ...BILL_TC_ALIAS } },
     {
-        queryNumber: 6,
+        queryNumber: 6, aliasMap: { ...FLOORING_PRODUCT_TC_ALIAS, ...FLOORING_CATEGORY_TC_ALIAS, ...ORDER_MATERIAL_USAGE_TC_ALIAS },
         getParams: () => ({
             groupBy: document.querySelector('#board-6-group-by')?.value || 'product'
         }),
         filterSelectors: ['#board-6-group-by']
     },
-    { queryNumber: 7 },
-    { queryNumber: 8 },
-    { queryNumber: 9 },
-    { queryNumber: 10 }
+    { queryNumber: 7,   aliasMap: { ...CLIENT_TC_ALIAS, ...FLOORING_REQUEST_TC_ALIAS, ...INSTALLATION_ORDER_TC_ALIAS, ...FLOORING_PRODUCT_TC_ALIAS, ...ORDER_MATERIAL_USAGE_TC_ALIAS } },
+    { queryNumber: 8,   aliasMap: { ...CLIENT_TC_ALIAS, ...BILL_TC_ALIAS } },
+    { queryNumber: 9,   aliasMap: { ...CLIENT_TC_ALIAS, ...BILL_TC_ALIAS, ...PAYMENT_TC_ALIAS } },
+    { queryNumber: 10,  aliasMap: { ...CLIENT_TC_ALIAS, ...BILL_TC_ALIAS, ...PAYMENT_TC_ALIAS } }
 ];
 
 async function fetchBoardData(queryNumber, page, params = {}) 
@@ -251,7 +258,7 @@ function initBoards()
         if (!val) return;
         const target = document.querySelector(`.dashboard-board[data-query="${val}"]`);
         if (target) { target.open = true; target.scrollIntoView({ behavior: 'smooth', block: 'start' }); }
-        
+
         quickJump.value = '';
     });
 }

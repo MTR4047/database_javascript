@@ -246,11 +246,37 @@ export class DbService
     /** 6.	Most Popular Flooring Materials: For each flooring material/product, determine how much flooring has actually been installed. This query should help Anna determine which flooring products are most popular with customers. 
      * Products that have never been installed should still be handled appropriately by your system. 
     */
-    returnMostPopularMaterials(page)
+    returnMostPopularMaterials(page, groupBy)
     {
+        const mode = String(groupBy || 'product').toLowerCase();
+        const isCategory = mode === 'category' || mode === 'c';
+
         const FlooringProduct = ProductSRV.FLOORING_PRODUCT_SRV_TN;         const product_TC = ProductSRV.FLOORING_PRODUCT_SRV_TC;
         const InstallationOrder = FinancialSRV.INSTALLATION_ORDER_SRV_TN;   const order_TC = FinancialSRV.INSTALLATION_ORDER_SRV_TC;
         const OrderMaterialUsage = FinancialSRV.ORDER_MATERIAL_USAGE_SRV_TN;const orderMats_TC = FinancialSRV.ORDER_MATERIAL_USAGE_SRV_TC;
+
+        if (isCategory) 
+        {
+            const FlooringCategory = ProductSRV.FLOORING_CATEGORY_SRV_TN;        const category_TC = ProductSRV.FLOORING_CATEGORY_SRV_TC;
+
+            const query = `
+                SELECT fc.${category_TC.categoryName},
+                    COALESCE(i.installedSqFt, 0) AS totalInstalledSqFt
+                FROM ${FlooringCategory} fc
+                LEFT JOIN (
+                    SELECT p.${product_TC.categoryName} AS categoryName,
+                        SUM(u.${orderMats_TC.installedSqFt}) AS installedSqFt
+                    FROM ${OrderMaterialUsage} u
+                    JOIN ${InstallationOrder} o ON o.${order_TC.orderID} = u.${orderMats_TC.orderID}
+                    JOIN ${FlooringProduct} p ON p.${product_TC.productID} = u.${orderMats_TC.productID}
+                    WHERE o.${order_TC.status} = 'completed'
+                    GROUP BY p.${product_TC.categoryName}
+                ) i ON i.categoryName = fc.${category_TC.categoryName}
+                ORDER BY totalInstalledSqFt DESC, fc.${category_TC.categoryName};
+            `;
+
+            return this.runQuery(query);
+        }
 
         const query = `
             SELECT p.${product_TC.productID}, p.${product_TC.productName},

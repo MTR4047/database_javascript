@@ -278,16 +278,16 @@ app.patch('/update/Clients', authenticateToken, (request, response) => {
 
 // Map of allowed search operations
 const ADMIN_DASHBOARD_ACTIONS = new Map([
-    [1, async (db, page) =>         { return await db.returnBestCustomers(page) } ],
-    [2, async (db, page) =>         { return await db.returnWindowShoppers(page) } ],
-    [3, async (db, page, params = {}) => { return await db.returnMonthlySales(page, params?.year, params?.month) } ],
-    [4, async (db, page) =>         { return await db.returnInactiveClients(page) } ],
-    [5, async (db, page) =>         { return await db.returnLargestFlooringProjects(page) } ],
-    [6, async (db, page) =>         { return await db.returnMostPopularMaterials(page) } ],
-    [7, async (db, page) =>         { return await db.returnMaterialCostAnalysis(page) } ],
-    [8, async (db, page) =>         { return await db.returnOverdueBills(page) } ],
-    [9, async (db, page) =>         { return await db.returnProblemCustomers(page) } ],
-    [10, async (db, page) =>        { return await db.returnExcellentCustomers(page) } ]
+    [1, async (db, page) =>                 { return await db.returnBestCustomers(page) } ],
+    [2, async (db, page) =>                 { return await db.returnWindowShoppers(page) } ],
+    [3, async (db, page, params = {}) =>    { return await db.returnMonthlySales(page, params?.year, params?.month) } ],
+    [4, async (db, page) =>                 { return await db.returnInactiveClients(page) } ],
+    [5, async (db, page) =>                 { return await db.returnLargestFlooringProjects(page) } ],
+    [6, async (db, page, params = {}) =>    { return await db.returnMostPopularMaterials(page, params?.groupBy) } ],
+    [7, async (db, page) =>                 { return await db.returnMaterialCostAnalysis(page) } ],
+    [8, async (db, page) =>                 { return await db.returnOverdueBills(page) } ],
+    [9, async (db, page) =>                 { return await db.returnProblemCustomers(page) } ],
+    [10, async (db, page) =>                { return await db.returnExcellentCustomers(page) } ]
 ]);
 
 Object.freeze(ADMIN_DASHBOARD_ACTIONS);
