@@ -21,7 +21,7 @@ import ClientSRV from './services/clientService';
 import ProductSRV from './services/productService';
 import ProjectRequestSRV from './services/projectRequestService';
 import FinancialSRV from './services/financialService';
-import { sanitizeInteger, tableLimit } from '../Public/constants';
+import { fixPage, sanitizeInteger, tableLimit } from '../Public/constants';
 
 /**
  * @param {Map<*, Function>} transformerMap
@@ -106,6 +106,7 @@ export class DbService
         const FlooringRequest = ProjectRequestSRV.FLOORING_REQUEST_SRV_TN;  const request_TC = ProjectRequestSRV.FLOORING_REQUEST_SRV_TC;
         const Quote = FinancialSRV.QUOTE_SRV_TN;                            const quote_TC = FinancialSRV.QUOTE_SRV_TC;
         const Bill = FinancialSRV.BILL_SRV_TN;                              const bill_TC = FinancialSRV.BILL_SRV_TC;
+        const paginationStmt = DbService.returnOffsetSTMT(fixPage(page), `totalAmountPaid`, false); // ORDER BY totalAmountPaid DESC
 
         const query = `SELECT c.${client_TC.clientID},
             CONCAT(c.${client_TC.firstName}, ' ', c.${client_TC.lastName}) AS clientName,
@@ -114,12 +115,12 @@ export class DbService
         FROM ${Client} c
         JOIN ${FlooringRequest} r               ON r.${client_TC.clientID} = c.${client_TC.clientID}
         JOIN ${Quote} q                         ON q.${quote_TC.requestID} = r.${request_TC.requestID}
-        JOIN ${InstallationOrder} o             ON o.${order_TC.quoteID} = q.${quote_TC.requestID}
+        JOIN ${InstallationOrder} o             ON o.${order_TC.quoteID} = q.${quote_TC.quoteID}
         JOIN ${Bill} b                          ON b.${bill_TC.orderID} = o.${order_TC.orderID}
         JOIN BillTotals bt                                      ON bt.billID = b.${bill_TC.billID}
         WHERE o.${order_TC.status} = 'completed' AND b.${bill_TC.status} = 'paid'
         GROUP BY c.${client_TC.clientID}, c.${client_TC.firstName}, c.${client_TC.lastName}
-        ORDER BY totalAmountPaid DESC;
+        ${paginationStmt};
         `;
 
         const queryResult = this.runQuery(query);
@@ -132,11 +133,13 @@ export class DbService
         const Client = ClientSRV.CLIENT_SRV_TN;                             const client_TC = ClientSRV.CLIENT_SRV_TC;
         const FlooringRequest = ProjectRequestSRV.FLOORING_REQUEST_SRV_TN;  const request_TC = ProjectRequestSRV.FLOORING_REQUEST_SRV_TC;
         const Quote = FinancialSRV.QUOTE_SRV_TN;                            const quote_TC = FinancialSRV.QUOTE_SRV_TC;
+        const reqCnt = `requestCount`;
+        const paginationStmt = DbService.returnOffsetSTMT(fixPage(page), `${reqCnt}`, false);
 
         const query = `
             SELECT c.${client_TC.clientID},
                    CONCAT(c.${client_TC.firstName}, ' ', c.${client_TC.lastName}) AS clientName,
-                   COUNT(r.${request_TC.requestID})                               AS requestCount
+                   COUNT(r.${request_TC.requestID})                               AS ${reqCnt}
             FROM ${Client} c
             JOIN ${FlooringRequest} r ON r.${request_TC.clientID} = c.${client_TC.clientID}
             WHERE NOT EXISTS (
@@ -146,7 +149,7 @@ export class DbService
                 WHERE r2.${request_TC.clientID} = c.${client_TC.clientID} AND q.${quote_TC.status} = 'accepted'
             )
             GROUP BY c.${client_TC.clientID}, c.${client_TC.firstName}, c.${client_TC.lastName}
-            HAVING COUNT(r.${request_TC.requestID}) >= 3;
+            HAVING COUNT(r.${request_TC.requestID}) >= 3 ${paginationStmt};
         `;
 
         return this.runQuery(query);
@@ -160,6 +163,7 @@ export class DbService
         const FlooringRequest = ProjectRequestSRV.FLOORING_REQUEST_SRV_TN;  const request_TC = ProjectRequestSRV.FLOORING_REQUEST_SRV_TC;
         const Client = ClientSRV.CLIENT_SRV_TN;                             const client_TC = ClientSRV.CLIENT_SRV_TC;
         const Address = ClientSRV.ADDRESS_SRV_TN;                           const address_TC = ClientSRV.ADDRESS_SRV_TC;
+        const paginationStmt = DbService.returnOffsetSTMT(fixPage(page), `q.${quote_TC.acceptedAt}`, true); // ORDER BY q.${quote_TC.acceptedAt}
 
         const normYear = sanitizeInteger(year, true); 
         const normMonth = sanitizeInteger(month, true);
@@ -179,7 +183,7 @@ export class DbService
             JOIN ${Client} c            ON c.${client_TC.clientID}     = r.${request_TC.clientID}
             JOIN ${Address} a           ON a.${address_TC.addressID}   = r.${request_TC.serviceAddressID}
             WHERE q.${quote_TC.status} = 'accepted' AND YEAR(q.${quote_TC.acceptedAt}) = ? AND MONTH(q.${quote_TC.acceptedAt}) = ?
-            ORDER BY q.${quote_TC.acceptedAt};
+            ${paginationStmt};
         `;
 
         return this.runQuery(query, [normYear, normMonth]);
@@ -190,6 +194,7 @@ export class DbService
     {
         const Client = ClientSRV.CLIENT_SRV_TN;                             const client_TC = ClientSRV.CLIENT_SRV_TC;
         const FlooringRequest = ProjectRequestSRV.FLOORING_REQUEST_SRV_TN;  const request_TC = ProjectRequestSRV.FLOORING_REQUEST_SRV_TC;
+        const paginationStmt = DbService.returnOffsetSTMT(fixPage(page), `c.${client_TC.clientID}`, true); // 
 
         const query = `
             SELECT c.${client_TC.clientID},
@@ -198,7 +203,7 @@ export class DbService
                    c.${client_TC.phoneNumber}
             FROM ${Client} c
             LEFT JOIN ${FlooringRequest} r ON r.${request_TC.clientID} = c.${client_TC.clientID}
-            WHERE r.${request_TC.requestID} IS NULL;
+            WHERE r.${request_TC.requestID} IS NULL ${paginationStmt};
         `;
 
         return this.runQuery(query);
@@ -213,6 +218,7 @@ export class DbService
         const FlooringRequest = ProjectRequestSRV.FLOORING_REQUEST_SRV_TN;  const request_TC = ProjectRequestSRV.FLOORING_REQUEST_SRV_TC;
         const Client = ClientSRV.CLIENT_SRV_TN;                             const client_TC = ClientSRV.CLIENT_SRV_TC;
         const Bill = FinancialSRV.BILL_SRV_TN;                              const bill_TC = FinancialSRV.BILL_SRV_TC;
+
 
         const query = `
             WITH OrderArea AS (
@@ -254,6 +260,7 @@ export class DbService
         const FlooringProduct = ProductSRV.FLOORING_PRODUCT_SRV_TN;         const product_TC = ProductSRV.FLOORING_PRODUCT_SRV_TC;
         const InstallationOrder = FinancialSRV.INSTALLATION_ORDER_SRV_TN;   const order_TC = FinancialSRV.INSTALLATION_ORDER_SRV_TC;
         const OrderMaterialUsage = FinancialSRV.ORDER_MATERIAL_USAGE_SRV_TN;const orderMats_TC = FinancialSRV.ORDER_MATERIAL_USAGE_SRV_TC;
+        const limit = DbService.#limit; const offset = (fixPage(page) - 1) * DbService.#offset;
 
         if (isCategory) 
         {
@@ -272,7 +279,7 @@ export class DbService
                     WHERE o.${order_TC.status} = 'completed'
                     GROUP BY p.${product_TC.categoryName}
                 ) i ON i.categoryName = fc.${category_TC.categoryName}
-                ORDER BY totalInstalledSqFt DESC, fc.${category_TC.categoryName};
+                ORDER BY totalInstalledSqFt DESC, fc.${category_TC.categoryName} LIMIT ${limit} OFFSET ${offset};
             `;
 
             return this.runQuery(query);
@@ -290,7 +297,7 @@ export class DbService
                 WHERE o.${order_TC.status} = 'completed'
                 GROUP BY u.${orderMats_TC.productID}
             ) i ON i.productID = p.${product_TC.productID}
-            ORDER BY totalInstalledSqFt DESC, p.${product_TC.productName};
+            ORDER BY totalInstalledSqFt DESC, p.${product_TC.productName} LIMIT ${limit} OFFSET ${offset};
         `;
 
         return this.runQuery(query);
@@ -305,6 +312,7 @@ export class DbService
         const Quote = FinancialSRV.QUOTE_SRV_TN;                                const quote_TC = FinancialSRV.QUOTE_SRV_TC;
         const FlooringRequest = ProjectRequestSRV.FLOORING_REQUEST_SRV_TN;      const request_TC = ProjectRequestSRV.FLOORING_REQUEST_SRV_TC;
         const Client = ClientSRV.CLIENT_SRV_TN;                                 const client_TC = ClientSRV.CLIENT_SRV_TC;
+        const paginationStmt = DbService.returnOffsetSTMT(fixPage(page), `percentDifference`, false); // ORDER BY percentDifference DESC
 
         // Need to return r.requestID to the query
         const query = `
@@ -324,7 +332,7 @@ export class DbService
             JOIN ${FlooringRequest} r ON r.${request_TC.requestID} = q.${quote_TC.requestID}
             JOIN ${Client} c  ON c.${client_TC.clientID}   = r.${request_TC.clientID}
             WHERE o.${order_TC.status} = 'completed' AND u.${orderMats_TC.actualQuantityUsed} >= est.estimatedQuantity * 1.10
-            ORDER BY percentDifference DESC;
+            ${paginationStmt};
         `;
 
         return this.runQuery(query);
@@ -338,6 +346,7 @@ export class DbService
         const Quote = FinancialSRV.QUOTE_SRV_TN;                            const quote_TC = FinancialSRV.QUOTE_SRV_TC;
         const FlooringRequest = ProjectRequestSRV.FLOORING_REQUEST_SRV_TN;  const request_TC = ProjectRequestSRV.FLOORING_REQUEST_SRV_TC;
         const Client = ClientSRV.CLIENT_SRV_TN;                             const client_TC = ClientSRV.CLIENT_SRV_TC;
+        const paginationStmt = DbService.returnOffsetSTMT(fixPage(page), `daysOutstanding`, false); // ORDER BY daysOutstanding DESC
 
         const query = `
             SELECT c.${client_TC.clientID}, CONCAT(c.${client_TC.firstName}, ' ', c.${client_TC.lastName}) AS clientName,
@@ -352,7 +361,7 @@ export class DbService
             JOIN ${FlooringRequest} r           ON r.${request_TC.requestID} = q.${quote_TC.requestID}
             JOIN ${Client} c                    ON c.${client_TC.clientID}   = r.${request_TC.clientID}
             WHERE b.${bill_TC.status} IN ('unpaid', 'disputed') AND b.${bill_TC.generatedAt} < NOW() - INTERVAL 7 DAY
-            ORDER BY daysOutstanding DESC;
+            ${paginationStmt};
         `;
 
         return this.runQuery(query);
@@ -367,6 +376,7 @@ export class DbService
         const FlooringRequest = ProjectRequestSRV.FLOORING_REQUEST_SRV_TN;  const request_TC = ProjectRequestSRV.FLOORING_REQUEST_SRV_TC;
         const Client = ClientSRV.CLIENT_SRV_TN;                             const client_TC = ClientSRV.CLIENT_SRV_TC;
         const Payment = FinancialSRV.PAYMENT_SRV_TN;                        const payment_TC = FinancialSRV.PAYMENT_SRV_TC;
+        const paginationStmt = DbService.returnOffsetSTMT(fixPage(page), `overdueBills`, false); 
 
         const query = `
             SELECT c.${client_TC.clientID},
@@ -382,7 +392,9 @@ export class DbService
               AND (   (p.${payment_TC.paidAt} IS NOT NULL AND p.paidAt > b.${bill_TC.generatedAt} + INTERVAL 7 DAY)
                    OR (p.${payment_TC.paidAt} IS NULL     AND NOW()    > b.${bill_TC.generatedAt} + INTERVAL 7 DAY))
             GROUP BY c.${client_TC.clientID}, c.${client_TC.firstName}, c.${client_TC.lastName}
-            HAVING COUNT(*) >= 2 AND SUM(p.${payment_TC.paidAt} IS NOT NULL AND p.${payment_TC.paidAt} <= b.${bill_TC.generatedAt} + INTERVAL 14 DAY) = 0;
+            HAVING COUNT(*) >= 2 AND SUM(p.${payment_TC.paidAt} IS NOT NULL AND p.${payment_TC.paidAt} <= b.${bill_TC.generatedAt} + INTERVAL 14 DAY) = 0
+            ${paginationStmt}
+            ;
         `;
 
         return this.runQuery(query);
@@ -397,6 +409,7 @@ export class DbService
         const FlooringRequest = ProjectRequestSRV.FLOORING_REQUEST_SRV_TN;  const request_TC = ProjectRequestSRV.FLOORING_REQUEST_SRV_TC;
         const Client = ClientSRV.CLIENT_SRV_TN;                             const client_TC = ClientSRV.CLIENT_SRV_TC;
         const Payment = FinancialSRV.PAYMENT_SRV_TN;                        const payment_TC = FinancialSRV.PAYMENT_SRV_TC;
+        const limit = DbService.#limit; const offset = (fixPage(page) - 1) * DbService.#offset;
 
         const query = `
             SELECT CONCAT(c.${client_TC.firstName}, ' ', c.${client_TC.lastName}) AS clientName,
@@ -413,8 +426,8 @@ export class DbService
             JOIN ${Client} c                    ON c.${client_TC.clientID}   = r.${request_TC.clientID}
             WHERE b.${bill_TC.status} <> 'superseded'
             GROUP BY c.${client_TC.clientID}, c.${client_TC.firstName}, c.${client_TC.lastName}
-            HAVING COUNT(p.${payment_TC.billID}) >= 1
-               AND SUM(p.${payment_TC.paidAt} IS NULL OR p.${payment_TC.paidAt} > b.${bill_TC.generatedAt} + INTERVAL 24 HOUR) = 0;
+            HAVING COUNT(p.${payment_TC.billID}) >= 1 AND SUM(p.${payment_TC.paidAt} IS NULL OR p.${payment_TC.paidAt} > b.${bill_TC.generatedAt} + INTERVAL 24 HOUR) = 0
+            ORDER BY numberOfBills DESC, totalAmountPaid DESC LIMIT ${limit} OFFSET ${offset};
         `;
 
         return this.runQuery(query);

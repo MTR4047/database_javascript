@@ -177,9 +177,7 @@ function initBoards()
                 console.error(`Board ${qNum} query failed:`, err);
                 state.hasNextPage = false;
                 updatePaginationUI(paginationSelector, state.page, false);
-                if (tableContainer) {
-                    tableContainer.innerHTML = '<p class="table-empty-state">Failed to load records.</p>';
-                }
+                if (tableContainer) { tableContainer.innerHTML = '<p class="table-empty-state">Failed to load records.</p>'; }
             }
         };
 
