@@ -1,6 +1,6 @@
-import { ADDRESS_TC, BILL_TC_ALIAS, CLIENT_TC, CLIENT_TC_ALIAS, FLOORING_PRODUCT_TC_ALIAS, FLOORING_REQUEST_TC, FLOORING_REQUEST_TC_ALIAS, INSTALLATION_ORDER_TC_ALIAS, QUOTE_TC_ALIAS } from "../../Public/constants.js";
+import { ADDRESS_TC, BILL_TC_ALIAS, CLIENT_TC, CLIENT_TC_ALIAS, FLOORING_PRODUCT_TC_ALIAS, FLOORING_REQUEST_TC, FLOORING_REQUEST_TC_ALIAS, INSTALLATION_ORDER_TC_ALIAS, QUOTE_TC_ALIAS, tableLimit } from "../../Public/constants.js";
 import { fetchActiveRole, getDashboardUrl, removeSessionStorageContents, ROLES, setupHeaderUI, signOutBackend, SSID_USER_ID, SSID_USER_TOKEN } from "../../Public/sessionMGMT.js";
-import { updatePaginationUI } from "../Stylesheets/generalUIElements.js";
+import { createCellContent, formatHeaderLabel, updatePaginationUI } from "../Stylesheets/generalUIElements.js";
 
 // If not a contractor, cannot access this page
 async function checkExistingSession() 
@@ -23,54 +23,6 @@ async function checkExistingSession()
 
     const dashboardLink = `./${getDashboardUrl(role)}`;
     setupHeaderUI(user, '../index.html', dashboardLink);
-}
-
-function createClientDashboardLink(clientID) 
-{ return `./clientDashboard.html?${CLIENT_TC.clientID}=${encodeURIComponent(clientID)}`; }
-
-function createAddressDashboardLink(addressID)
-{ return `./addressView.html?${ADDRESS_TC.addressID}=${encodeURIComponent(addressID)}`; }
-
-function createFlooringProjectRequestLink(requestID) 
-{ return `../Flooring/flooringProjectDetails.html?flooringProjectID=${encodeURIComponent(requestID)}`; }
-
-const idElementAlloc = new Map([
-    [CLIENT_TC.clientID, createClientDashboardLink],
-    [ADDRESS_TC.addressID, createAddressDashboardLink],
-    [FLOORING_REQUEST_TC.requestID, createFlooringProjectRequestLink],
-    ['flooringProjectID', createFlooringProjectRequestLink],
-    ['projectID', createFlooringProjectRequestLink]
-]);
-
-function formatHeaderLabel(columnKey, aliasMap = {}) 
-{
-    if (aliasMap[columnKey]) return aliasMap[columnKey];
-
-    return String(columnKey)
-        .replace(/_/g, ' ')
-        .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
-        .replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2')
-        .replace(/\bId\b/gi, 'ID')
-        .replace(/\bSq\s*Ft\b/gi, 'Sq Ft')
-        .trim()
-        .replace(/^./, (ch) => ch.toUpperCase());
-}
-
-function createCellContent(columnKey, value) 
-{
-    if (value === null || value === undefined) 
-    { return document.createTextNode('—'); }
-
-    const linker = idElementAlloc.get(columnKey);
-    if (linker) 
-    {
-        const link = document.createElement('a');
-        link.href = linker(value);
-        link.textContent = String(value);
-        return link;
-    }
-
-    return document.createTextNode(String(value));
 }
 
 /** Dynamically renders a table into `container` from an array of row objects.
@@ -214,8 +166,8 @@ function initBoards()
             try 
             {
                 const rawRows = await fetchBoardData(qNum, state.page, params);
-                state.hasNextPage = rawRows.length > PAGE_SIZE;
-                const pageRows = state.hasNextPage ? rawRows.slice(0, PAGE_SIZE) : rawRows;
+                state.hasNextPage = rawRows.length > tableLimit;
+                const pageRows = state.hasNextPage ? rawRows.slice(0, tableLimit) : rawRows;
 
                 renderDynamicTable(tableContainer, pageRows, state.aliasMap);
                 updatePaginationUI(paginationSelector, state.page, state.hasNextPage);
@@ -239,10 +191,7 @@ function initBoards()
         // Load on demand: Dropdown / filter changes reset to page 1
         for (const selector of cfg.filterSelectors || []) {
             const control = document.querySelector(selector);
-            control?.addEventListener('change', () => {
-                state.page = 1;
-                executeQuery(1);
-            });
+            control?.addEventListener('change', () => { state.page = 1; executeQuery(1); });
         }
     }
 
