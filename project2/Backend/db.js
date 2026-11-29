@@ -149,7 +149,8 @@ export class DbService
                 WHERE r2.${request_TC.clientID} = c.${client_TC.clientID} AND q.${quote_TC.status} = 'accepted'
             )
             GROUP BY c.${client_TC.clientID}, c.${client_TC.firstName}, c.${client_TC.lastName}
-            HAVING COUNT(r.${request_TC.requestID}) >= 3 ${paginationStmt};
+            HAVING COUNT(r.${request_TC.requestID}) >= 3 
+            ${paginationStmt};
         `;
 
         return this.runQuery(query);
@@ -203,7 +204,8 @@ export class DbService
                    c.${client_TC.phoneNumber}
             FROM ${Client} c
             LEFT JOIN ${FlooringRequest} r ON r.${request_TC.clientID} = c.${client_TC.clientID}
-            WHERE r.${request_TC.requestID} IS NULL ${paginationStmt};
+            WHERE r.${request_TC.requestID} IS NULL 
+            ${paginationStmt};
         `;
 
         return this.runQuery(query);
@@ -218,7 +220,7 @@ export class DbService
         const FlooringRequest = ProjectRequestSRV.FLOORING_REQUEST_SRV_TN;  const request_TC = ProjectRequestSRV.FLOORING_REQUEST_SRV_TC;
         const Client = ClientSRV.CLIENT_SRV_TN;                             const client_TC = ClientSRV.CLIENT_SRV_TC;
         const Bill = FinancialSRV.BILL_SRV_TN;                              const bill_TC = FinancialSRV.BILL_SRV_TC;
-
+        const paginationStmt = DbService.returnOffsetSTMT(fixPage(page), `totalSquareFootage`, false);
 
         const query = `
             WITH OrderArea AS (
@@ -243,7 +245,8 @@ export class DbService
             JOIN ${Client} c            ON c.${client_TC.clientID}   = r.${request_TC.clientID}
             LEFT JOIN ${Bill} b         ON b.${bill_TC.orderID}      = o.${order_TC.orderID} AND b.${bill_TC.status} <> 'superseded'
             LEFT JOIN BillTotals bt       ON bt.billID                   = b.${bill_TC.billID}
-            WHERE oa.totalSqFt = (SELECT MAX(totalSqFt) FROM OrderArea);
+            WHERE oa.totalSqFt = (SELECT MAX(totalSqFt) FROM OrderArea)
+            ${paginationStmt};
         `;
 
         return this.runQuery(query);
@@ -331,7 +334,7 @@ export class DbService
             JOIN ${Quote} q   ON q.${quote_TC.quoteID}     = o.${order_TC.quoteID}
             JOIN ${FlooringRequest} r ON r.${request_TC.requestID} = q.${quote_TC.requestID}
             JOIN ${Client} c  ON c.${client_TC.clientID}   = r.${request_TC.clientID}
-            WHERE o.${order_TC.status} = 'completed' AND u.${orderMats_TC.actualQuantityUsed} >= est.estimatedQuantity * 1.10
+            WHERE o.${order_TC.status} = 'completed' AND u.${orderMats_TC.actualQuantityUsed} >= est.estimatedQuantity * 1.10 
             ${paginationStmt};
         `;
 
@@ -360,7 +363,7 @@ export class DbService
             JOIN ${Quote} q                     ON q.${quote_TC.quoteID}     = o.${order_TC.quoteID}
             JOIN ${FlooringRequest} r           ON r.${request_TC.requestID} = q.${quote_TC.requestID}
             JOIN ${Client} c                    ON c.${client_TC.clientID}   = r.${request_TC.clientID}
-            WHERE b.${bill_TC.status} IN ('unpaid', 'disputed') AND b.${bill_TC.generatedAt} < NOW() - INTERVAL 7 DAY
+            WHERE b.${bill_TC.status} IN ('unpaid', 'disputed') AND b.${bill_TC.generatedAt} < NOW() - INTERVAL 7 DAY 
             ${paginationStmt};
         `;
 
@@ -392,7 +395,7 @@ export class DbService
               AND (   (p.${payment_TC.paidAt} IS NOT NULL AND p.paidAt > b.${bill_TC.generatedAt} + INTERVAL 7 DAY)
                    OR (p.${payment_TC.paidAt} IS NULL     AND NOW()    > b.${bill_TC.generatedAt} + INTERVAL 7 DAY))
             GROUP BY c.${client_TC.clientID}, c.${client_TC.firstName}, c.${client_TC.lastName}
-            HAVING COUNT(*) >= 2 AND SUM(p.${payment_TC.paidAt} IS NOT NULL AND p.${payment_TC.paidAt} <= b.${bill_TC.generatedAt} + INTERVAL 14 DAY) = 0
+            HAVING COUNT(*) >= 2 AND SUM(p.${payment_TC.paidAt} IS NOT NULL AND p.${payment_TC.paidAt} <= b.${bill_TC.generatedAt} + INTERVAL 14 DAY) = 0 
             ${paginationStmt}
             ;
         `;
@@ -426,7 +429,7 @@ export class DbService
             JOIN ${Client} c                    ON c.${client_TC.clientID}   = r.${request_TC.clientID}
             WHERE b.${bill_TC.status} <> 'superseded'
             GROUP BY c.${client_TC.clientID}, c.${client_TC.firstName}, c.${client_TC.lastName}
-            HAVING COUNT(p.${payment_TC.billID}) >= 1 AND SUM(p.${payment_TC.paidAt} IS NULL OR p.${payment_TC.paidAt} > b.${bill_TC.generatedAt} + INTERVAL 24 HOUR) = 0
+            HAVING COUNT(p.${payment_TC.billID}) >= 1 AND SUM(p.${payment_TC.paidAt} IS NULL OR p.${payment_TC.paidAt} > b.${bill_TC.generatedAt} + INTERVAL 24 HOUR) = 0 
             ORDER BY numberOfBills DESC, totalAmountPaid DESC LIMIT ${limit} OFFSET ${offset};
         `;
 
