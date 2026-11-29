@@ -1,3 +1,5 @@
+import { ADDRESS_TC, CLIENT_TC, FLOORING_PRODUCT_TC, FLOORING_REQUEST_TC } from "../../Public/constants.js";
+
 export function updatePaginationUI(paginationContainerSelector, currentPage, hasNextPage) 
 {
     const container = document.querySelector(paginationContainerSelector);
@@ -52,10 +54,15 @@ function createAddressDashboardLink(addressID)
 function createFlooringProjectRequestLink(requestID) 
 { return `../Flooring/flooringProjectDetails.html?flooringProjectID=${encodeURIComponent(requestID)}`; }
 
+function createFlooringProductLink(flooringProductID)
+{ return `../Flooring/flooringProducts.html?flooringProductID=${encodeURIComponent(flooringProductID)}`; }
+
 export const idElementAlloc = new Map([
     [CLIENT_TC.clientID, createClientDashboardLink],
     [ADDRESS_TC.addressID, createAddressDashboardLink],
     [FLOORING_REQUEST_TC.requestID, createFlooringProjectRequestLink],
     ['flooringProjectID', createFlooringProjectRequestLink],
-    ['projectID', createFlooringProjectRequestLink]
+    ['projectID', createFlooringProjectRequestLink],
+    [FLOORING_PRODUCT_TC.productID, createFlooringProductLink],
+    ['flooringProductID', createFlooringProductLink]
 ]);

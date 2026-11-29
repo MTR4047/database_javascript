@@ -1,4 +1,4 @@
-import { ADDRESS_TC, ADDRESS_TN, CLIENT_TC as ADDRESS_TC, CLIENT_TN as ADDRESS_TN, limitString, nonAlphanumericRegex, nonNumericRegex, sanitizeDateValue, sanitizeString, CLIENT_TN, CLIENT_TC, sanitizeInteger, US_States } from "../../Public/constants.js";
+import { ADDRESS_TC, ADDRESS_TN, CLIENT_TC as ADDRESS_TC, CLIENT_TN as ADDRESS_TN, limitString, nonAlphanumericRegex, nonNumericRegex, sanitizeDateValue, sanitizeString, CLIENT_TN, CLIENT_TC, sanitizeInteger, US_States, fixPage } from "../../Public/constants.js";
 import { ROLES as userRoles } from "../../Public/sessionMGMT.js";
 import { DbService, getTransformFn } from "../db.js";
 import crypto from 'crypto';
@@ -384,48 +384,6 @@ export default class ClientService
 
     // #region OPERATIONAL FUNCTIONS
 
-    async updateAddressDetailsByAddressID(data = {}, addressID, clientID) 
-    {
-        try {
-            const ADDRESS_TN = ClientService.ADDRESS_SRV_TN; const ADDRESS_TC = ClientService.ADDRESS_SRV_TC;
-            const setClauses = []; const queryParams = [];
-
-            // For every key value pair given
-            for (const [key, value] of Object.entries(data)) 
-            {
-                // Fast O(1) check against the allowable updatable Set
-                if (ClientService.ALLOWED_ADDRESS_UPDATE_SET.has(key)) 
-                {
-                    // Get precise field transformer or fall back to raw value
-                    const transform = this.#transformersClientsMap.get(key);
-                    const processedValue = transform ? transform(value): value;
-
-                    // Only append valid, successfully parsed attributes
-                    if (processedValue !== undefined) { setClauses.push(`${key} = ?`); queryParams.push(processedValue); }
-                }
-            }
-
-            // If no fields passed validation, abort query execution
-            if (setClauses.length === 0) return false;
-
-            queryParams.push(addressID); // The very last ? refers to the username ID
-            const query = `UPDATE ${ADDRESS_TN} SET ${setClauses.join(', ')} WHERE ${ADDRESS_TC.addressID} = ?;`;
-            const queryResults = this.runQuery(query, queryParams);
-
-            /* const response = await new Promise((resolve, reject) => {
-                this.#connection.query(query, queryParams, (err, result) => {
-                    if (err) reject(new Error(err.message));
-                    else resolve(result.affectedRows);
-                });
-            });
-            */
-            
-            console.log(queryResults.affectedRows);
-            return queryResults;
-        }
-        catch (error) { console.log(error); return false; }
-    }
-
     async updateAddress(data = {}, addressID, clientID, { updatingPrimary = true, requestID = null } = {}) 
     {
         const ADDRESS_TN = ClientService.ADDRESS_SRV_TN; const ADDRESS_TC = ClientService.ADDRESS_SRV_TC;
@@ -606,6 +564,27 @@ export default class ClientService
 
         if (existingID !== null) { return existingID; }   
     }
+    async getAddressById(addressID, clientID = null) 
+    {
+        const ADDRESS_TC = ClientService.ADDRESS_SRV_TC; const ADDRESS_TN = ClientService.ADDRESS_SRV_TN;
+
+        const cleanAddressID = sanitizeInteger(addressID, true);
+        if (!cleanAddressID) return null;
+
+        if (clientID != null && String(clientID).trim() !== "") 
+        {
+            const cleanClientID = sanitizeInteger(clientID, true);
+            if (!cleanClientID) return null;
+
+            const hasAccess = await this.canClientAccessAddress(cleanAddressID, cleanClientID);
+            if (!hasAccess) return null;
+        }
+
+        const sql = `SELECT a.* FROM ${ADDRESS_TN} a WHERE a.${ADDRESS_TC.addressID} = ? LIMIT 1;`;
+
+        const rows = await this.runQuery(sql, [cleanAddressID]);
+        return rows[0] || null;
+    }
     async #isAddressSharedOrReferenced(addressID, clientID) 
     {
         const CLIENT_TN = ClientService.CLIENT_SRV_TN; const CLIENT_TC = ClientService.CLIENT_SRV_TC;
@@ -624,6 +603,24 @@ export default class ClientService
         return Number(otherClientReqRows?.[0]?.cnt ?? 0) > 0;
     }
 
+    async canClientAccessAddress(addressID, clientID) 
+    {
+        const CLIENT_TC = ClientService.CLIENT_SRV_TC; const CLIENT_TN = ClientService.CLIENT_SRV_TN;
+        const REQUEST_TC = ProjectRequestService.FLOORING_REQUEST_SRV_TC; const REQUEST_TN = ProjectRequestService.FLOORING_REQUEST_SRV_TN;
+
+        const cleanAddressID = sanitizeInteger(addressID, true); const cleanClientID = sanitizeInteger(clientID, true);
+        if (!cleanAddressID || !cleanClientID) return false;
+
+        // Check primary address or any flooring request for this client at this address
+        const sql = `SELECT 1
+            FROM ${CLIENT_TN} c LEFT JOIN ${REQUEST_TN} r ON r.${REQUEST_TC.serviceAddressID} = ? AND r.${REQUEST_TC.clientID} = c.${CLIENT_TC.clientID}
+            WHERE c.${CLIENT_TC.clientID} = ? AND ( c.primaryAddressID = ? OR r.${REQUEST_TC.requestID} IS NOT NULL )
+            LIMIT 1;
+        `;
+
+        const rows = await this.runQuery(sql, [cleanAddressID, cleanClientID, cleanAddressID]);
+        return rows.length > 0;
+    }    
 
     // #endregion OPERATIONAL FUNCTIONS
 

@@ -1,5 +1,7 @@
-import { FLOORING_REQUEST_TC, FLOORING_REQUEST_TN, PHOTO_TC, PHOTO_TN, ROOMAREA_TC, ROOMAREA_TN, sanitizeDateValue, sanitizeInteger, sanitizeString } from "../../Public/constants.js";
+import { fixPage, FLOORING_REQUEST_TC, FLOORING_REQUEST_TN, PHOTO_TC, PHOTO_TN, ROOMAREA_TC, ROOMAREA_TN, sanitizeDateValue, sanitizeInteger, sanitizeString } from "../../Public/constants.js";
 import { DbService } from "../db.js";
+import ClientService from "./clientService.js";
+import FinancialService from "./financialService.js";
 
 /** */
 export default class ProjectRequestService 
@@ -7,6 +9,7 @@ export default class ProjectRequestService
     #connection;
     constructor(connection) { this.#connection = connection; }
     getInstance(connection) { this.#connection = connection; return this; }
+    runQuery(sql, params = []) { return DbService.runQuery(sql, params, this.#connection); }
 
     // #region FlooringProjectRequest TABLE
     static FLOORING_REQUEST_SRV_TN = FLOORING_REQUEST_TN;
@@ -70,6 +73,99 @@ export default class ProjectRequestService
     }
 
     // #endregion
+
+    // Address View or Client Dashboard view
+    async getAddressFlooringRequests({ addressID = null, clientID = null, page = 1, omitServiceAddress = false, omitPrimaryColumn = false, omitProjectID = false} = {}) 
+    {
+        const REQUEST_TC = ProjectRequestService.FLOORING_REQUEST_SRV_TC; const REQUEST_TN = ProjectRequestService.FLOORING_REQUEST_SRV_TN;
+        const ADDRESS_TC = ClientService.ADDRESS_SRV_TC; const ADDRESS_TN = ClientService.ADDRESS_SRV_TN;
+        const CLIENT_TC = ClientService.CLIENT_SRV_TC; const CLIENT_TN = ClientService.CLIENT_SRV_TN;
+        const QUOTE_TC = FinancialService.QUOTE_SRV_TC; const QUOTE_TN = FinancialService.QUOTE_SRV_TN;
+        const ORDER_TC = FinancialService.INSTALLATION_ORDER_SRV_TC; const ORDER_TN = FinancialService.INSTALLATION_ORDER_SRV_TN;
+        const BILL_TC = FinancialService.BILL_SRV_TC; const BILL_TN = FinancialService.BILL_SRV_TN;
+
+        const cleanAddressID = addressID != null && String(addressID).trim() !== "" ? sanitizeInteger(addressID, true): null;
+        const cleanClientID = clientID != null && String(clientID).trim() !== "" ? sanitizeInteger(clientID, true): null;
+        const validPage = fixPage(page);
+
+        if (!cleanAddressID && !cleanClientID) { return []; }
+
+        const whereClauses = []; const queryParams = [];
+
+        if (cleanAddressID !== null) {
+            whereClauses.push(`r.${REQUEST_TC.serviceAddressID} = ?`);
+            queryParams.push(cleanAddressID);
+        }
+
+        if (cleanClientID !== null) {
+            whereClauses.push(`r.${REQUEST_TC.clientID} = ?`);
+            queryParams.push(cleanClientID);
+        }
+
+        const displayStatusExpr = `
+            CASE
+                WHEN o.${ORDER_TC.status} = 'completed' AND b.${BILL_TC.status} = 'paid' THEN 'Completed'
+                WHEN b.${BILL_TC.billID} IS NOT NULL AND b.${BILL_TC.status} = 'superseded' THEN 'Billed [Superseded]'
+                WHEN b.${BILL_TC.billID} IS NOT NULL THEN 'Billed'
+                WHEN o.${ORDER_TC.orderID} IS NOT NULL THEN CONCAT('In Order [', UPPER(LEFT(o.${ORDER_TC.status}, 1)), SUBSTRING(o.${ORDER_TC.status}, 2), ']')
+                WHEN q.${QUOTE_TC.status} = 'negotiating' THEN 'Under Negotiation'
+                WHEN q.${QUOTE_TC.quoteID} IS NOT NULL THEN 'Quote Ready'
+                ELSE 'Pending Review'
+            END
+        `;
+
+        // Build SELECT columns dynamically (city & state are omitted; frontend filters via regex on serviceAddress)
+        const selectCols = [];
+
+        if (!omitProjectID) { selectCols.push(`r.${REQUEST_TC.requestID} AS projectID`); }
+        if (cleanClientID !== null) { selectCols.push(`r.${REQUEST_TC.clientID}`); }
+
+        selectCols.push(`r.${REQUEST_TC.serviceAddressID}`);
+
+        if (!omitServiceAddress) 
+        {
+            selectCols.push(`
+                CONCAT_WS(', ',
+                    a.${ADDRESS_TC.street},
+                    a.${ADDRESS_TC.city},
+                    CONCAT_WS(' ', a.${ADDRESS_TC.state}, a.${ADDRESS_TC.zipCode})
+                ) AS serviceAddress
+            `.trim());
+        }
+
+        // Adjust CLIENT_TC.primaryAddressID if the Client table uses a different key name
+        if (!omitPrimaryColumn) 
+        {
+            selectCols.push(`
+                CASE
+                    WHEN c.${CLIENT_TC.addressID} = r.${REQUEST_TC.serviceAddressID} THEN 'Yes'
+                    ELSE 'No'
+                END AS isPrimaryAddress
+            `.trim());
+        }
+
+        selectCols.push(`q.${REQUEST_TC.submittedAt} AS submittedDate`);
+        selectCols.push(`(${displayStatusExpr}) AS displayStatus`);
+
+        const needsClientJoin = !omitPrimaryColumn;
+        const clientJoinSql = needsClientJoin ? `JOIN ${CLIENT_TN} c ON c.${CLIENT_TC.clientID} = r.${REQUEST_TC.clientID}`: "";
+
+        const paginationStmt = DbService.returnOffsetSTMT(validPage, `r.${REQUEST_TC.requestID}`, true);
+
+        const sql = `
+            SELECT ${selectCols.join(",\n               ")}
+            FROM ${REQUEST_TN} r
+            JOIN ${ADDRESS_TN} a ON a.${ADDRESS_TC.addressID} = r.${REQUEST_TC.serviceAddressID}
+            ${clientJoinSql}
+            LEFT JOIN ${QUOTE_TN} q ON q.${QUOTE_TC.requestID} = r.${REQUEST_TC.requestID}
+            LEFT JOIN ${ORDER_TN} o ON o.${ORDER_TC.quoteID} = q.${QUOTE_TC.quoteID}
+            LEFT JOIN ${BILL_TN} b ON b.${ORDER_TC.orderID} = o.${ORDER_TC.orderID}
+            WHERE ${whereClauses.join(" AND ")}
+            ${paginationStmt};
+        `;
+
+        return this.runQuery(sql, queryParams);
+    }
 
     // #endregion
 

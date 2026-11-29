@@ -76,10 +76,6 @@ function renderDynamicTable(container, rows, aliasMap = {})
     container.appendChild(table);
 }
 
-window.addEventListener('DOMContentLoaded', () => { 
-    checkExistingSession(); 
-});
-
 // #region Dashboard Query
 // Per-board configuration for load-on-demand execution
 const BOARD_CONFIGS = [
@@ -210,6 +206,11 @@ function initBoards()
     });
 }
 
+window.addEventListener('DOMContentLoaded', async () => {
+    const ok = await checkExistingSession();
+    if (ok) {
+        initBoards();
+    }
+});
 
 // #endregion
-

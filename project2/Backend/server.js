@@ -6,7 +6,7 @@ import crypto from 'crypto'; // Session tokensss
 import dotenv from 'dotenv';
 import dbService from './db.js'; // Monolithic DBService that hosts compartmentalized services
 import { SESSION_TIMEOUT_MS, UPDATE_THRESHOLD_MS, CHECK_INTERVAL_MS, BUCKET_MS, SessionExpirationBuckets, ROLES, SSID_USER_TOKEN, SSID_USER_ID } from '../Public/sessionMGMT.js';
-import { userID_alias } from '../Public/constants.js';
+import { ADDRESS_TC, CLIENT_TC, fixPage, userID_alias } from '../Public/constants.js';
 
 dotenv.config();
 const app = express();
@@ -274,6 +274,121 @@ app.patch('/update/Clients', authenticateToken, (request, response) => {
     });
 });
 
+/* EXAMPLE USE on the FRONTEND, note how we send in the page number 
+fetch('/search/AddressFlooringRequests/1', {
+    method: 'POST',
+    headers: { 
+        'Content-Type': 'application/json',
+        'user-session-token': ${token},
+        'html-origin': 'AddressView.html'
+    },
+    body: JSON.stringify({
+        clientID: 1,
+        addressID: null
+    })
+});
+*/
+app.post('/search/AddressFlooringRequests/:page', authenticateToken, async (request, response) => 
+{
+    const page = fixPage(request.params.page);
+
+    const rawAddressID = request.body?.[ADDRESS_TC.addressID] ?? request.body?.addressID ?? null;
+    const rawClientID = request.body?.[CLIENT_TC.clientID] ?? request.body?.clientID ?? null;
+    const addressID = rawAddressID != null && String(rawAddressID).trim() !== '' ? rawAddressID: null;
+
+    const isContractor = request.role === ROLES.CONTRACTOR;
+    const sessionNumericalID = request.userNumericalID ?? null;
+
+    let clientID = null;
+
+    if (!isContractor) 
+    {
+        if (!sessionNumericalID) 
+        { return response.status(401).json({ success: false, message: 'A client must provide an authenicated session client ID.' }); }
+
+        // Ignore any clientID sent in body for non-contractors; always use session ID
+        clientID = sessionNumericalID;
+    } 
+    else 
+    {
+        // Contractor can supply a target clientID in the body, or omit it when querying by addressID
+        clientID = rawClientID != null && String(rawClientID).trim() !== '' ? rawClientID: null;
+    }
+
+    if (addressID === null && clientID === null) 
+    { return response.status(400).json({ success: false, message: 'Either addressID or clientID is required.' }); }
+
+    const origin = String(request.get('html-origin') || '').toLowerCase();
+    const isAddressView = origin.includes('addressview');
+    const isClientDashboard = origin.includes('clientdashboard');
+
+    const omitServiceAddress = typeof request.body?.omitServiceAddress === 'boolean' ? request.body.omitServiceAddress: isAddressView;
+    const omitProjectID = typeof request.body?.omitProjectID === 'boolean' ? request.body.omitProjectID: isClientDashboard;
+    const omitPrimaryColumn = typeof request.body?.omitPrimaryColumn === 'boolean' ? request.body.omitPrimaryColumn: !isAddressView;
+
+    try 
+    {
+        const db = dbService.getInstance().getProjectRequestSRV();
+        const rows = await db.getAddressFlooringRequests({ addressID, clientID, page, omitServiceAddress, omitPrimaryColumn, omitProjectID});
+        return response.status(200).json({ success: true, page, data: rows });
+    } 
+    catch (err) 
+    {
+        console.error('Error in POST /search/AddressFlooringRequests/:page:', err);
+        return response.status(500).json({ success: false, message: 'Failed to load flooring requests.' });
+    }
+});
+
+/* EXAMPLE USE on the FRONTEND, note how we send in the page number 
+fetch('/search/AddressFlooringRequests/1', {
+    method: 'POST',
+    headers: { 
+        'Content-Type': 'application/json',
+        'user-session-token': ${token}
+    },
+    body: JSON.stringify({
+        addressID: 1
+    })
+});
+*/
+app.post('/search/AddressID', authenticateToken, async (request, response) => {
+    const sessionClientID = request.userNumericalID;
+    const bodyAddressID = request.body?.[ADDRESS_TC.addressID] ?? request.body?.addressID ?? null;
+    const isContractor = request.role === ROLES.CONTRACTOR;
+
+    if (bodyAddressID === null || bodyAddressID === undefined || String(bodyAddressID).trim() === '') 
+    { return response.status(400).json({ success: false, message: 'Address ID is required.' }); }
+
+    try 
+    {
+        const db = dbService.getInstance().getClientSRV();
+
+        if (isContractor) 
+        {
+            const address = await db.getAddressById(bodyAddressID);
+            if (!address) { return response.status(404).json({ success: false, message: 'Address not found.' }); }
+            return response.status(200).json({ success: true, data: address });
+        }
+
+        if (!sessionClientID) 
+        { return response.status(401).json({ success: false, message: 'Authenticated client ID is missing.' }); }
+
+        const hasAccess = await db.canClientAccessAddress(bodyAddressID, sessionClientID);
+        if (!hasAccess) { return response.status(403).json({ success: false, message: 'Access denied for this address.' }); }
+
+        // We can omit sending in the clientID here, because providing it checks if the client has access again
+        const address = await db.getAddressById(bodyAddressID);
+        if (!address) { return response.status(404).json({ success: false, message: 'Address not found.' }); }
+
+        return response.status(200).json({ success: true, data: address });
+    } 
+    catch (err) 
+    {
+        console.error('Error in POST /search/AddressID:', err);
+        return response.status(500).json({ success: false, message: 'Failed to retrieve address details.' });
+    }
+});
+
 // #region ADMNISTRATOR DASHBOARD SEARCH OPERATIONS
 
 // Map of allowed search operations
@@ -307,7 +422,7 @@ fetch('/search/Dashboard/1/1', {
 app.post('/search/Dashboard/:queryNumber/:page', authenticateToken, async (request, response) => {
     const { params = {} } = request.body ?? {};
     const action = Number(request.params.queryNumber);
-    const page = Number(request.params.page);
+    const page = fixPage(request.params.page);
 
     if (request.role !== ROLES.CONTRACTOR) 
     {
