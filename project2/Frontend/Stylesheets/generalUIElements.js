@@ -14,6 +14,35 @@ export function updatePaginationUI(paginationContainerSelector, currentPage, has
     if (nextBtn) nextBtn.disabled = !hasNextPage;
 }
 
+export function setupHeaderUI(clientName = 'Guest', indexLocation = '../index.html', dashboardLink) 
+{
+    const nameEl = document.querySelector('#header-client-name');
+    const signOutBtn = document.querySelector('#sign-out-btn');
+    const dashboardBtn = document.querySelector('dashboard-page-btn');
+
+    if (nameEl) 
+    { nameEl.textContent = clientName; }
+
+    if (signOutBtn) {
+        signOutBtn.addEventListener('click', async () => {
+            const confirmed = confirm('Are you sure you want to sign out?');
+            if (!confirmed) return;
+
+            const token = sessionStorage.getItem(SSID_USER_TOKEN);
+            const user = sessionStorage.getItem(SSID_USER_ID);
+
+            removeSessionStorageContents();
+            await signOutBackend(token, user);
+            window.location.href = typeof indexLocation === 'string' ? indexLocation: '../index.html';
+        });
+    }
+
+    if (dashboardBtn && dashboardLink) 
+    {
+        dashboardBtn.setAttribute(href=`${dashboardLink}`);
+    }
+}
+
 export function formatHeaderLabel(columnKey, aliasMap = {}) 
 {
     if (aliasMap[columnKey]) return aliasMap[columnKey];
@@ -46,10 +75,10 @@ export function createCellContent(columnKey, value)
 }
 
 function createClientDashboardLink(clientID) 
-{ return `./clientDashboard.html?${CLIENT_TC.clientID}=${encodeURIComponent(clientID)}`; }
+{ return `../Dashboard/clientDashboard.html?${CLIENT_TC.clientID}=${encodeURIComponent(clientID)}`; }
 
 function createAddressDashboardLink(addressID)
-{ return `./addressView.html?${ADDRESS_TC.addressID}=${encodeURIComponent(addressID)}`; }
+{ return `../Dashboard/addressView.html?${ADDRESS_TC.addressID}=${encodeURIComponent(addressID)}`; }
 
 function createFlooringProjectRequestLink(requestID) 
 { return `../Flooring/flooringProjectDetails.html?flooringProjectID=${encodeURIComponent(requestID)}`; }

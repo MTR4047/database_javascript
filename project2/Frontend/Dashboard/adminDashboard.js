@@ -1,6 +1,6 @@
 import { ADDRESS_TC, BILL_TC_ALIAS, CLIENT_TC, CLIENT_TC_ALIAS, FLOORING_PRODUCT_TC_ALIAS, FLOORING_REQUEST_TC, FLOORING_REQUEST_TC_ALIAS, INSTALLATION_ORDER_TC_ALIAS, QUOTE_TC_ALIAS, tableLimit } from "../../Public/constants.js";
-import { fetchActiveRole, getDashboardUrl, removeSessionStorageContents, ROLES, setupHeaderUI, signOutBackend, SSID_USER_ID, SSID_USER_TOKEN } from "../../Public/sessionMGMT.js";
-import { createCellContent, formatHeaderLabel, updatePaginationUI } from "../Stylesheets/generalUIElements.js";
+import { fetchActiveRole, getDashboardUrl, removeSessionStorageContents, ROLES, signOutBackend, SSID_USER_ID, SSID_USER_TOKEN } from "../../Public/sessionMGMT.js";
+import { createCellContent, formatHeaderLabel, setupHeaderUI, updatePaginationUI } from "../Stylesheets/generalUIElements.js";
 
 // If not a contractor, cannot access this page
 async function checkExistingSession() 

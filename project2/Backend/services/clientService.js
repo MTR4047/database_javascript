@@ -594,7 +594,8 @@ export default class ClientService
             if (!hasAccess) return null;
         }
 
-        const sql = `SELECT a.* FROM ${ADDRESS_TN} a WHERE a.${ADDRESS_TC.addressID} = ? LIMIT 1;`;
+        const sql = `SELECT a.${ADDRESS_TC.street}, a.${ADDRESS_TC.city}, a.${ADDRESS_TC.state}, a.${ADDRESS_TC.postalCode}
+        FROM ${ADDRESS_TN} a WHERE a.${ADDRESS_TC.addressID} = ? LIMIT 1;`;
 
         const rows = await this.runQuery(sql, [cleanAddressID]);
         return rows[0] || null;

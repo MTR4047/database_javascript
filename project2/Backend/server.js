@@ -286,7 +286,8 @@ fetch('/search/AddressFlooringRequests/1', {
     },
     body: JSON.stringify({
         clientID: 1,
-        addressID: null
+        addressID: null, 
+        statuses
     })
 });
 */
@@ -320,6 +321,8 @@ app.post('/search/AddressFlooringRequests/:page', authenticateToken, async (requ
     if (addressID === null && clientID === null) 
     { return response.status(400).json({ success: false, message: 'Either addressID or clientID is required.' }); }
 
+    const rawStatuses = request.body?.statuses ?? request.body?.status ?? [];
+    const statuses = Array.isArray(rawStatuses) ? rawStatuses.map((s) => String(s).trim()).filter(Boolean): typeof rawStatuses === 'string' && rawStatuses.trim() !== '' ? [rawStatuses.trim()]: [];
     const origin = String(request.get('html-origin') || '').toLowerCase();
     const isAddressView = origin.includes('addressview');
     const isClientDashboard = origin.includes('clientdashboard');
@@ -331,7 +334,7 @@ app.post('/search/AddressFlooringRequests/:page', authenticateToken, async (requ
     try 
     {
         const db = dbService.getInstance().getProjectRequestSRV();
-        const rows = await db.getAddressFlooringRequests({ addressID, clientID, page, omitServiceAddress, omitPrimaryColumn, omitProjectID});
+        const rows = await db.getAddressFlooringRequests({ addressID, clientID, page, omitServiceAddress, omitPrimaryColumn, omitProjectID, statuses});
         return response.status(200).json({ success: true, page, data: rows });
     } 
     catch (err) 

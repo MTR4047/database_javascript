@@ -76,7 +76,7 @@ export default class ProjectRequestService
     // #endregion
 
     // Address View or Client Dashboard view
-    async getAddressFlooringRequests({ addressID = null, clientID = null, page = 1, omitServiceAddress = false, omitPrimaryColumn = false, omitProjectID = false} = {}) 
+    async getAddressFlooringRequests({ addressID = null, clientID = null, page = 1, omitServiceAddress = false, omitPrimaryColumn = false, omitProjectID = false, statuses = [] } = {}) 
     {
         const REQUEST_TC = ProjectRequestService.FLOORING_REQUEST_SRV_TC; const REQUEST_TN = ProjectRequestService.FLOORING_REQUEST_SRV_TN;
         const ADDRESS_TC = ClientService.ADDRESS_SRV_TC; const ADDRESS_TN = ClientService.ADDRESS_SRV_TN;
@@ -91,14 +91,17 @@ export default class ProjectRequestService
 
         if (!cleanAddressID && !cleanClientID) { return []; }
 
-        const whereClauses = []; const queryParams = [];
+        const whereClauses = [];
+        const queryParams = [];
 
-        if (cleanAddressID !== null) {
+        if (cleanAddressID !== null) 
+        {
             whereClauses.push(`r.${REQUEST_TC.serviceAddressID} = ?`);
             queryParams.push(cleanAddressID);
         }
 
-        if (cleanClientID !== null) {
+        if (cleanClientID !== null) 
+        {
             whereClauses.push(`r.${REQUEST_TC.clientID} = ?`);
             queryParams.push(cleanClientID);
         }
@@ -115,11 +118,21 @@ export default class ProjectRequestService
             END
         `;
 
-        // Build SELECT columns dynamically (city & state are omitted; frontend filters via regex on serviceAddress)
+        const normalizedStatuses = Array.isArray(statuses) ? statuses.map((s) => String(s).trim()).filter(Boolean): [];
+
+        if (normalizedStatuses.length > 0) 
+        {
+            const placeholders = normalizedStatuses.map(() => "?").join(", ");
+            whereClauses.push(`(${displayStatusExpr}) IN (${placeholders})`);
+            queryParams.push(...normalizedStatuses);
+        }
+
         const selectCols = [];
 
-        if (!omitProjectID) { selectCols.push(`r.${REQUEST_TC.requestID} AS projectID`); }
-        if (cleanClientID !== null) { selectCols.push(`r.${REQUEST_TC.clientID}`); }
+        if (!omitProjectID) 
+        { selectCols.push(`r.${REQUEST_TC.requestID} AS projectID`); }        
+        if (cleanClientID !== null) 
+        { selectCols.push(`r.${REQUEST_TC.clientID}`); }
 
         selectCols.push(`r.${REQUEST_TC.serviceAddressID}`);
 
@@ -134,7 +147,6 @@ export default class ProjectRequestService
             `.trim());
         }
 
-        // Adjust CLIENT_TC.primaryAddressID if the Client table uses a different key name
         if (!omitPrimaryColumn) 
         {
             selectCols.push(`
@@ -145,7 +157,7 @@ export default class ProjectRequestService
             `.trim());
         }
 
-        selectCols.push(`q.${REQUEST_TC.submittedAt} AS submittedDate`);
+        selectCols.push(`r.${REQUEST_TC.submittedAt} AS submittedDate`);
         selectCols.push(`(${displayStatusExpr}) AS displayStatus`);
 
         const needsClientJoin = !omitPrimaryColumn;
@@ -325,4 +337,4 @@ export default class ProjectRequestService
     // #endregion HELPER UPDATE FUNCS
 
     // #endregion
-}
+}
