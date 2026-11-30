@@ -3,9 +3,188 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Document</title>
+    <link rel="stylesheet" href="../Stylesheets/stylesheets.css">
+    <title>Client Dashboard</title>
 </head>
 <body>
-    
+    <header id="app-header" class="site-header">
+        <div class="header-brand">
+            <a class="brand-link">Flooring Management System</a>
+        </div>
+
+        <div class="header-user-panel">
+            <div class="user-greeting"> Hello, <span id="header-client-name">Guest</span> </div>
+            <div class="user-actions">
+                <button type="button" id="dashboard-btn" class="btn-secondary">Dashboard</button>
+                <button type="button" id="sign-out-btn" class="btn-secondary">Sign Out</button>
+            </div>
+        </div>
+    </header>
+    <hr class="header-divider"></hr>
+
+    <main id="client-dashboard-main" class="page-container">
+        <div id="dashboard-banner" class="status-banner" role="alert" hidden></div>
+
+        <!-- SECTION 1: CLIENT PROFILE (Details + Payment Card + Primary & Secondary Addresses) -->
+        <section id="client-profile-section" class="card">
+            <h2>Client Profile</h2>
+
+            <!-- 1A. Profile Details & Locked Password Change -->
+            <form id="client-profile-form" class="profile-block">
+                <h3>Account Details</h3>
+                <div class="form-row">
+                    <div class="form-group">
+                        <label for="prof-first-name">First Name:</label>
+                        <input type="text" id="prof-first-name" maxlength="50" required>
+                    </div>
+                    <div class="form-group">
+                        <label for="prof-last-name">Last Name:</label>
+                        <input type="text" id="prof-last-name" maxlength="50" required>
+                    </div>
+                </div>
+
+                <div class="form-row">
+                    <div class="form-group">
+                        <label for="prof-email">Email:</label>
+                        <input type="email" id="prof-email" maxlength="100" pattern="[^'&quot;?!=\\`\\;&lt;&gt;]+" title="Characters ' &quot; ? ! = ` \ ; < > are not allowed." required>
+                    </div>
+                    <div class="form-group">
+                        <label for="prof-phone">Phone Number:</label>
+                        <input type="tel" id="prof-phone" pattern="^\+?[0-9\s\-\(\)]{7,20}$" title="Please enter a valid phone number." required>
+                    </div>
+                </div>
+
+                <!-- Password is locked until old password is verified/unlocked -->
+                <fieldset id="password-change-box" class="sub-card">
+                    <legend>Password (Locked)</legend>
+                    <div class="form-row">
+                        <div class="form-group">
+                            <label for="current-password-input">Current Password:</label>
+                            <input type="password" id="current-password-input" minlength="8" placeholder="Enter current password to unlock">
+                        </div>
+                        <div class="form-group">
+                            <label for="new-password-input">New Password:</label>
+                            <input type="password" id="new-password-input" minlength="8" pattern="[^'&quot;?!=\\`\\;&lt;&gt;]+" title="Characters ' &quot; ? ! = ` \ ; < > are not allowed." disabled>
+                        </div>
+                    </div>
+                    <div class="actions">
+                        <button type="button" id="unlock-password-btn" class="btn-secondary">Verify &amp; Unlock Password</button>
+                    </div>
+                </fieldset>
+
+                <p id="profile-message" class="status-text" aria-live="polite"></p>
+                <div class="actions">
+                    <button type="submit" id="save-profile-btn" class="btn-primary">Save Profile</button>
+                </div>
+            </form>
+
+            <hr class="section-divider">
+
+            <!-- 1B. Payment Method (Single Card, Masked Except Last 4 + Masked CVV) -->
+            <form id="payment-method-form" class="profile-block">
+                <h3>Payment Method</h3>
+                <div class="form-group">
+                    <label for="card-number-input">Credit Card Number:</label>
+                    <input type="text" id="card-number-input" value="************" pattern="(\*+\d{4}|[0-9]{13,19})" maxlength="19" title="Masked last 4 digits or 13 to 19 digit card number" required >
+                </div>
+
+                <div class="form-row">
+                    <div class="form-group">
+                        <label for="card-cvv-input">CVV:</label>
+                        <input type="text" id="card-cvv-input" value="***" inputmode="numeric" pattern="(\*+|[0-9]{3,4})" maxlength="4" title="3 or 4 digit CVV" required>
+                    </div>
+
+                    <div class="form-group">
+                        <label>Expiration (MM / YY):</label>
+                        <div class="form-row">
+                            <input type="number" id="card-exp-mm" min="1" max="12" step="1" placeholder="MM" aria-label="Expiration Month" required>
+                            <input type="number" id="card-exp-yy" min="0" max="99" step="1" placeholder="YY" aria-label="Expiration Year" required>
+                        </div>
+                    </div>
+                </div>
+
+                <p id="payment-message" class="status-text" aria-live="polite"></p>
+                <div class="actions">
+                    <button type="submit" id="save-card-btn" class="btn-primary">Update Credit Card</button>
+                </div>
+            </form>
+
+            <hr class="section-divider">
+
+            <!-- 1C. Addresses (Editable Primary + Link to Latest Project + Paginated Secondary Addresses) -->
+            <div id="addresses-subsection" class="profile-block">
+                <h3>Addresses</h3>
+
+                <form id="primary-address-form" class="sub-card">
+                    <div class="sub-header">
+                        <h4>Primary Address</h4>
+                        <span id="primary-latest-project-slot"></span>
+                    </div>
+
+                    <div class="form-group">
+                        <label for="primary-street">Street Address:</label>
+                        <input type="text" id="primary-street" maxlength="100" required>
+                    </div>
+
+                    <div class="form-row">
+                        <div class="form-group">
+                            <label for="primary-city">City:</label>
+                            <input type="text" id="primary-city" maxlength="50" required>
+                        </div>
+                        <div class="form-group">
+                            <label for="primary-state">State:</label>
+                            <select id="primary-state" required>
+                                <option value="" selected disabled>-- Select State --</option>
+                            </select>
+                        </div>
+                        <div class="form-group">
+                            <label for="primary-postal">Postal Code:</label>
+                            <input type="text" id="primary-postal" maxlength="10" pattern="^[0-9]{5}(-[0-9]{4})?$" title="5-digit ZIP or ZIP+4" required>
+                        </div>
+                    </div>
+
+                    <div class="form-group">
+                        <label for="primary-country">Country:</label>
+                        <input type="text" id="primary-country" value="United States" disabled readonly>
+                    </div>
+
+                    <p id="primary-address-message" class="status-text" aria-live="polite"></p>
+                    <div class="actions">
+                        <button type="submit" id="save-primary-address-btn" class="btn-primary">Save Primary Address</button>
+                    </div>
+                </form>
+
+                <div class="sub-card">
+                    <h4>Secondary Addresses</h4>
+                    <div id="secondary-addresses-container" class="table-wrapper">
+                        <p>Loading secondary addresses...</p>
+                    </div>
+                    <nav id="secondary-addresses-pagination" class="pagination-bar" aria-label="Secondary addresses pagination">
+                        <button type="button" class="btn-secondary btn-prev" disabled>Previous</button>
+                        <span class="page-indicator">Page 1</span>
+                        <button type="button" class="btn-secondary btn-next" disabled>Next</button>
+                    </nav>
+                </div>
+            </div>
+        </section>
+
+        <!-- SECTION 2: FLOORING PROJECTS PORTAL -->
+        <section id="flooring-projects-portal" class="card">
+            <div class="section-header">
+                <h2>Flooring Projects Portal</h2>
+                <button type="button" id="refresh-projects-btn" class="btn-secondary">Refresh</button>
+            </div>
+            <div id="projects-portal-container" class="table-wrapper">
+                <p>Loading flooring projects...</p>
+            </div>
+            <nav id="projects-portal-pagination" class="pagination-bar" aria-label="Flooring projects pagination">
+                <button type="button" class="btn-secondary btn-prev" disabled>Previous</button>
+                <span class="page-indicator">Page 1</span>
+                <button type="button" class="btn-secondary btn-next" disabled>Next</button>
+            </nav>
+        </section>
+    </main>
+
+    <script type="module" src="./clientDashboard.js"></script>
 </body>
 </html>
