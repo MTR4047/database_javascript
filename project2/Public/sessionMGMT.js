@@ -253,36 +253,6 @@ export const ROLE_DASHBOARD_MAP = Object.freeze({
 
 export function getDashboardUrl(role) { return ROLE_DASHBOARD_MAP[role] ?? 'clientDashboard.html'; }
 
-export function setupHeaderUI(clientName = 'Guest', indexLocation = '../index.html', dashboardLink) 
-{
-    const nameEl = document.querySelector('#header-client-name');
-    const signOutBtn = document.querySelector('#sign-out-btn');
-    const dashboardBtn = document.querySelector('dashboard-page-btn');
-
-    if (nameEl) {
-        nameEl.textContent = clientName;
-    }
-
-    if (signOutBtn) {
-        signOutBtn.addEventListener('click', async () => {
-            const confirmed = confirm('Are you sure you want to sign out?');
-            if (!confirmed) return;
-
-            const token = sessionStorage.getItem(SSID_USER_TOKEN);
-            const user = sessionStorage.getItem(SSID_USER_ID);
-
-            removeSessionStorageContents();
-            await signOutBackend(token, user);
-            window.location.href = typeof indexLocation === 'string' ? indexLocation: '../index.html';
-        });
-    }
-
-    if (dashboardBtn && dashboardLink) 
-    {
-        dashboardBtn.setAttribute(href=`${dashboardLink}`);
-    }
-}
-
 // #endregion
 
 // Main initializer to be called on protected pages

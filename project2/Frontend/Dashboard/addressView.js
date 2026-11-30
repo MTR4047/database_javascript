@@ -1,19 +1,10 @@
 import { ADDRESS_TC, CLIENT_TC, tableLimit } from "../../Public/constants.js";
-import { getDashboardUrl, SSID_USER_TOKEN } from "../../Public/sessionMGMT.js";
-import { setupHeaderUI, updatePaginationUI } from "../Stylesheets/generalUIElements.js";
-
-import { ADDRESS_TC, CLIENT_TC } from "../../Public/constants.js";
-import { getDashboardUrl, SSID_USER_TOKEN, SSID_USER_ID } from "../../Public/sessionMGMT.js";
-import { fetchActiveRole } from "../../Public/authClient.js";
-import {
-    setupHeaderUI,
-    updatePaginationUI,
-    formatHeaderLabel,
-    createCellContent
-} from "../Stylesheets/generalUIElements.js";
+import { fetchActiveRole, getDashboardUrl, SSID_USER_TOKEN, SSID_USER_ID } from "../../Public/sessionMGMT.js";
+import { setupHeaderUI, updatePaginationUI, formatHeaderLabel, createCellContent } from "../Stylesheets/generalUIElements.js";
 
 // #region INITIALIZATION
 const HIDDEN_KEYS = new Set([ADDRESS_TC.addressID]);
+const ALIAS_MAP = { ...ADDRESS_TC_ALIAS, ...FLOORING_REQUEST_TC_ALIAS, ...QUOTE_TC_ALIAS };
 const REFRESH_HIGHLIGHT_CLASS = "btn-highlight";
 
 const state = {
@@ -178,7 +169,7 @@ function renderRequestsTable(rows)
     for (const col of columns) 
     {
         const th = document.createElement("th");
-        th.textContent = formatHeaderLabel(col);
+        th.textContent = formatHeaderLabel(col, ALIAS_MAP);
         trHead.appendChild(th);
     }
     thead.appendChild(trHead);

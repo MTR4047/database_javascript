@@ -323,6 +323,91 @@ export default class ClientService
 
     // #endregion OPERATIONAL FUNCTIONS
 
+    async getClientProfileDetails(clientID) 
+    {
+        const CLIENT_TC = ClientService.CLIENT_SRV_TC; const CLIENT_TN = ClientService.CLIENT_SRV_TN;
+
+        const cleanClientID = sanitizeInteger(clientID, true);
+        if (!cleanClientID) return null;
+
+        // Explicitly omit 
+        const sql = `
+            SELECT c.${CLIENT_TC.clientID}, c.${CLIENT_TC.name}, c.${CLIENT_TC.email}, c.${CLIENT_TC.phoneNumber}, c.${CLIENT_TC.cardNumber}, c.${CLIENT_TC.cardExpiration}
+            FROM ${CLIENT_TN} c WHERE c.${CLIENT_TC.clientID} = ? 
+            LIMIT 1;
+        `;
+
+        const rows = await this.runQuery(sql, [cleanClientID]);
+        const row = rows[0] || null;
+        if (!row) return null;
+
+
+        const last4 = row[CLIENT_TC.cardNumber] ? String(row[CLIENT_TC.cardLast4]).slice(-4) : "";
+        return {
+            ...row,
+            [CLIENT_TC.cardNumber]: `*${last4}`,
+            [CLIENT_TC.cardCVV]: "***",
+        };
+    }
+
+    async getClientPrimaryAddress(clientID) 
+    {
+        const CLIENT_TC = ClientService.CLIENT_SRV_TC; const CLIENT_TN = ClientService.CLIENT_SRV_TN;
+        const ADDRESS_TC = ClientService.ADDRESS_SRV_TC; const ADDRESS_TN = ClientService.ADDRESS_SRV_TN;
+        const REQUEST_TC = ProjectRequestService.FLOORING_REQUEST_SRV_TC; const REQUEST_TN = ProjectRequestService.FLOORING_REQUEST_SRV_TN;
+
+        const cleanClientID = sanitizeInteger(clientID, true);
+        if (!cleanClientID) return null;
+
+        const sql = `
+            SELECT a.${ADDRESS_TC.addressID}, a.${ADDRESS_TC.street}, a.${ADDRESS_TC.city}, a.${ADDRESS_TC.state}, a.${ADDRESS_TC.postalCode},
+                (
+                    SELECT r.${REQUEST_TC.requestID} FROM ${REQUEST_TN} r
+                    WHERE r.${REQUEST_TC.clientID} = c.${CLIENT_TC.clientID} AND r.${REQUEST_TC.serviceAddressID} = a.${ADDRESS_TC.addressID}
+                    ORDER BY r.${REQUEST_TC.submittedAt} DESC
+                    LIMIT 1
+                ) AS latestProjectID
+            FROM ${CLIENT_TN} c
+            JOIN ${ADDRESS_TN} a ON a.${ADDRESS_TC.addressID} = c.${CLIENT_TC.addressID} WHERE c.${CLIENT_TC.clientID} = ?
+            LIMIT 1;
+        `;
+
+        const rows = await this.runQuery(sql, [cleanClientID]);
+        return rows[0] || null;
+    }
+
+    async getClientSecondaryAddresses(clientID, page = 1) 
+    {
+        const CLIENT_TC = ClientService.CLIENT_SRV_TC; const CLIENT_TN = ClientService.CLIENT_SRV_TN;
+        const ADDRESS_TC = ClientService.ADDRESS_SRV_TC; const ADDRESS_TN = ClientService.ADDRESS_SRV_TN;
+        const REQUEST_TC = ProjectRequestService.FLOORING_REQUEST_SRV_TC; const REQUEST_TN = ProjectRequestService.FLOORING_REQUEST_SRV_TN;
+
+        const cleanClientID = sanitizeInteger(clientID, true);
+        if (!cleanClientID) return [];
+
+        const validPage = fixPage(page);
+        const paginationStmt = DbService.returnOffsetSTMT(validPage, `a.${ADDRESS_TC.addressID}`, true);
+
+        // Secondary addresses are distinct addresses referenced by this client's requests
+        // that are not currently set as the client's primary address (c.addressID).
+        const sql = `
+            SELECT DISTINCT a.${ADDRESS_TC.addressID}, a.${ADDRESS_TC.street}, a.${ADDRESS_TC.city}, a.${ADDRESS_TC.state}, a.${ADDRESS_TC.postalCode},
+            (
+                SELECT r2.${REQUEST_TC.requestID} FROM ${REQUEST_TN} r2 
+                WHERE r2.${REQUEST_TC.clientID} = ? AND r2.${REQUEST_TC.serviceAddressID} = a.${ADDRESS_TC.addressID}
+                ORDER BY r2.${REQUEST_TC.submittedAt} DESC
+                LIMIT 1
+            ) AS latestProjectID
+            FROM ${CLIENT_TN} c 
+            JOIN ${REQUEST_TN} r ON r.${REQUEST_TC.clientID} = c.${CLIENT_TC.clientID}
+            JOIN ${ADDRESS_TN} a ON a.${ADDRESS_TC.addressID} = r.${REQUEST_TC.serviceAddressID}
+            WHERE c.${CLIENT_TC.clientID} = ? AND (c.${CLIENT_TC.addressID} IS NULL OR a.${ADDRESS_TC.addressID} <> c.${CLIENT_TC.addressID})
+            ${paginationStmt};
+        `;
+
+        return this.runQuery(sql, [cleanClientID, cleanClientID]);
+    }
+
     // #endregion
 
     // #region ADDRESS TABLE
@@ -600,6 +685,8 @@ export default class ClientService
         const rows = await this.runQuery(sql, [cleanAddressID]);
         return rows[0] || null;
     }
+    
+
     async #isAddressSharedOrReferenced(addressID, clientID) 
     {
         const CLIENT_TN = ClientService.CLIENT_SRV_TN; const CLIENT_TC = ClientService.CLIENT_SRV_TC;
@@ -617,7 +704,6 @@ export default class ClientService
         );
         return Number(otherClientReqRows?.[0]?.cnt ?? 0) > 0;
     }
-
     async canClientAccessAddress(addressID, clientID) 
     {
         const CLIENT_TC = ClientService.CLIENT_SRV_TC; const CLIENT_TN = ClientService.CLIENT_SRV_TN;

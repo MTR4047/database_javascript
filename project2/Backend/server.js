@@ -276,6 +276,76 @@ app.patch('/update/Clients', authenticateToken, (request, response) => {
     });
 });
 
+// #region CLIENT DASHBOARD
+
+// Relevant here, client dashboard is done by url
+function resolveTargetClientID(request, rawBodyClientID = null) 
+{
+    const isContractor = request.role === ROLES.CONTRACTOR;
+    const sessionClientID = request.userNumericalID ?? null;
+
+    if (!isContractor) 
+    {
+        if (!sessionClientID) { return { errorStatus: 401, message: "Authenticated client ID is missing." }; }
+        if (sessionClientID !== rawBodyClientID) { return { errorStatus: 400, message: 'The client can only view own details.' } }
+        return { [CLIENT_TC.clientID]: sessionClientID };
+    }
+
+    const candidate = rawBodyClientID ?? request.query?.clientID ?? request.query?.[CLIENT_TC.clientID] ?? null;
+    if (candidate !== null && candidate !== undefined && String(candidate).trim() !== "") 
+    { return { [CLIENT_TC.clientID]: candidate }; }
+
+    if (sessionClientID) 
+    { return { [CLIENT_TC.clientID]: sessionClientID }; }
+
+    return { errorStatus: 400, message: "Client ID is required." };
+}
+
+/* EXAMPLE USE on the FRONTEND
+fetch('/client/profile', {
+    method: 'POST',
+    headers: { 
+        'Content-Type': 'application/json',
+        'user-session-token': ${token}
+    },
+    body: JSON.stringify({
+        clientID: 1
+    })
+});
+*/
+app.post("/client/profile", authenticateToken, async (request, response) => {
+    const rawClientID = request.body?.[CLIENT_TC.clientID] ?? request.body?.clientID ?? null;
+    const resolved = resolveTargetClientID(request, rawClientID);
+    
+    if (resolved.errorStatus) 
+    { return response.status(resolved.errorStatus).json({ success: false, message: resolved.message }); }
+
+    try {
+        const db = dbService.getInstance().getClientSRV();
+        const [profile, primaryAddress] = await Promise.all([
+            db.getClientProfileDetails(resolved.clientID),
+            db.getClientPrimaryAddress(resolved.clientID)
+        ]);
+
+        if (!profile) 
+        { return response.status(404).json({ success: false, message: "Client not found." }); }
+
+        return response.status(200).json({
+            success: true,
+            data: { profile, primaryAddress }
+        });
+    } 
+    catch (err) 
+    {
+        console.error("Error in POST /client/profile:", err);
+        return response.status(500).json({ success: false, message: "Failed to load client profile." });
+    }
+});
+
+// #endregion
+
+// #region AddressView
+
 /* EXAMPLE USE on the FRONTEND, note how we send in the page number 
 fetch('/search/AddressFlooringRequests/1', {
     method: 'POST',
@@ -393,6 +463,8 @@ app.post('/search/AddressID', authenticateToken, async (request, response) => {
         return response.status(500).json({ success: false, message: 'Failed to retrieve address details.' });
     }
 });
+
+// #endregion
 
 // #region ADMNISTRATOR DASHBOARD SEARCH OPERATIONS
 
