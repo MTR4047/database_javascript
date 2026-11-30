@@ -3,15 +3,17 @@
 import express from 'express';
 import cors from 'cors';
 import crypto from 'crypto'; // Session tokensss
-import dotenv from 'dotenv';
-import dbService from './db.js'; // Monolithic DBService that hosts compartmentalized services
+import fs from 'fs/promises';
+import path from 'path';
+import { fileURLToPath } from 'url';
+import dbService from './db.js';  // Monolithic DBService that hosts compartmentalized services
 import { SESSION_TIMEOUT_MS, UPDATE_THRESHOLD_MS, CHECK_INTERVAL_MS, BUCKET_MS, SessionExpirationBuckets, ROLES, SSID_USER_TOKEN, SSID_USER_ID } from '../Public/sessionMGMT.js';
 import { ADDRESS_TC, CLIENT_TC, fixPage, userID_alias } from '../Public/constants.js';
 
 dotenv.config();
 const app = express();
 app.use(cors());
-app.use(express.json())
+app.use(express.json({ limit: '8mb' })); // 8 MB fits a 5 MB product image sent as base64
 app.use(express.urlencoded({extended: false}));
 
 // #region Authentication & Client Management
@@ -454,6 +456,286 @@ app.post('/search/Dashboard/:queryNumber/:page', authenticateToken, async (reque
 });
 
 // #endregion
+
+// #region FLOORING PRODUCTS (FlooringProducts.html)
+
+// Product images are saved in Frontend/assets/products, so Apache serves them next to the pages.
+// The database stores the path relative to the Frontend folder, e.g. 'assets/products/product-3-1732912345678.png'.
+const PRODUCT_IMAGE_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '../Frontend/assets/products');
+const PRODUCT_IMAGE_URL_PREFIX = 'assets/products/';
+const PRODUCT_IMAGE_TYPES = new Map([ ['image/png', 'png'], ['image/jpeg', 'jpg'], ['image/webp', 'webp'], ['image/gif', 'gif'] ]);
+const PRODUCT_IMAGE_MAX_BYTES = 5 * 1024 * 1024; // 5 MB
+
+/** Decodes an image sent as a data URL ("data:image/png;base64,...").
+ * @returns {{buffer: Buffer, extension: string} | {error: string}} */
+function decodeProductImage(dataUrl)
+{
+    const match = typeof dataUrl === 'string' ? dataUrl.match(/^data:([a-z/+]+);base64,([A-Za-z0-9+/=]+)$/) : null;
+    if (!match || !PRODUCT_IMAGE_TYPES.has(match[1])) return { error: 'The image must be a PNG, JPEG, WebP or GIF file.' };
+
+    const buffer = Buffer.from(match[2], 'base64');
+    if (buffer.length === 0) return { error: 'The image file is empty.' };
+    if (buffer.length > PRODUCT_IMAGE_MAX_BYTES) return { error: 'The image must be 5 MB or smaller.' };
+
+    return { buffer, extension: PRODUCT_IMAGE_TYPES.get(match[1]) };
+}
+
+/** Writes the decoded image to the assets folder and returns its relative path. */
+async function saveProductImage(productID, image)
+{
+    await fs.mkdir(PRODUCT_IMAGE_DIR, { recursive: true });
+    const fileName = `product-${productID}-${Date.now()}.${image.extension}`;
+    await fs.writeFile(path.join(PRODUCT_IMAGE_DIR, fileName), image.buffer);
+    return PRODUCT_IMAGE_URL_PREFIX + fileName;
+}
+
+/** Deletes an image previously saved by saveProductImage; ignores anything outside the assets folder. */
+async function deleteProductImage(imagePath)
+{
+    if (typeof imagePath !== 'string' || !imagePath.startsWith(PRODUCT_IMAGE_URL_PREFIX)) return;
+
+    const fileName = path.basename(imagePath);
+    try { await fs.unlink(path.join(PRODUCT_IMAGE_DIR, fileName)); }
+    catch (err) { if (err.code !== 'ENOENT') console.error('Could not delete product image:', err); }
+}
+
+/** Middleware: only the contractor (Anna) can add, edit or delete products. */
+function requireContractor(request, response, next)
+{
+    if (request.role === ROLES.CONTRACTOR) return next();
+    return response.status(403).json({ success: false, error: 'Only the contractor can manage flooring products.' });
+}
+
+/** Turns a database error into a message the page can show. */
+function productDbErrorMessage(err)
+{
+    const message = String(err?.message ?? '');
+    if (/foreign key/i.test(message)) return 'That category does not exist.';
+    if (/check constraint/i.test(message)) return 'Some values break the product rules (dimensions, price or box coverage).';
+    return null;
+}
+
+// Filter dropdown options for the toolbar
+app.get('/search/FlooringProduct/filters', authenticateToken, async (request, response) => {
+    try
+    {
+        const db = dbService.getInstance().getProductSRV();
+        return response.json({ success: true, data: await db.getProductFilters() });
+    }
+    catch (err)
+    {
+        console.error('GET /search/FlooringProduct/filters error:', err);
+        return response.status(500).json({ success: false, error: 'Failed to load the product filters.' });
+    }
+});
+
+// One product, used when the URL has flooringProductID
+app.get('/search/FlooringProduct/id/:flooringProductID', authenticateToken, async (request, response) => {
+    try
+    {
+        const db = dbService.getInstance().getProductSRV();
+        const product = await db.getProductById(request.params.flooringProductID);
+        if (!product) return response.status(404).json({ success: false, error: 'Product not found.' });
+        return response.json({ success: true, data: product });
+    }
+    catch (err)
+    {
+        console.error('GET /search/FlooringProduct/id error:', err);
+        return response.status(500).json({ success: false, error: 'Failed to load the product.' });
+    }
+});
+
+/* EXAMPLE USE on the FRONTEND (all filters are optional)
+fetch('http://localhost:5050/search/FlooringProduct/1?category=hardwood&name=oak&minPrice=2&maxPrice=5&color=Natural&dimensions=24x12', {
+    headers: { 'user-session-token': token }
+});
+*/
+app.get('/search/FlooringProduct/:page', authenticateToken, async (request, response) => {
+    try
+    {
+        const { category, name, minPrice, maxPrice, color, dimensions } = request.query ?? {};
+        const db = dbService.getInstance().getProductSRV();
+        const result = await db.searchProducts({ page: fixPage(request.params.page), category, name, minPrice, maxPrice, color, dimensions });
+        return response.json({ success: true, page: fixPage(request.params.page), data: result.rows, hasNextPage: result.hasNextPage });
+    }
+    catch (err)
+    {
+        console.error('GET /search/FlooringProduct/:page error:', err);
+        return response.status(500).json({ success: false, error: 'Failed to load products.' });
+    }
+});
+
+/* EXAMPLE USE on the FRONTEND: image is an optional data URL from FileReader.readAsDataURL
+fetch('http://localhost:5050/insert/FlooringProduct', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'user-session-token': token },
+    body: JSON.stringify({ product: { productName: 'Oak Plank', manufacturer: 'Bruce', categoryName: 'hardwood', unitPrice: 4, pricingUnit: 'sq_ft' }, image: 'data:image/png;base64,...' })
+});
+*/
+app.post('/insert/FlooringProduct', authenticateToken, requireContractor, async (request, response) => {
+    const { product = {}, image = null } = request.body ?? {};
+
+    // Check the image before inserting, so a bad image doesn't leave a half-saved product
+    const decodedImage = image ? decodeProductImage(image) : null;
+    if (decodedImage?.error) return response.status(400).json({ success: false, error: decodedImage.error });
+
+    try
+    {
+        const db = dbService.getInstance().getProductSRV();
+        const result = await db.insertProduct(product);
+        if (!result.ok) return response.status(400).json({ success: false, error: result.errors.join(' ') });
+
+        if (decodedImage)
+        {
+            const imagePath = await saveProductImage(result.productID, decodedImage);
+            await db.setProductImagePath(result.productID, imagePath);
+        }
+
+        return response.status(201).json({ success: true, data: await db.getProductById(result.productID) });
+    }
+    catch (err)
+    {
+        console.error('POST /insert/FlooringProduct error:', err);
+        const message = productDbErrorMessage(err);
+        return response.status(message ? 400 : 500).json({ success: false, error: message ?? 'Failed to add the product.' });
+    }
+});
+
+/* EXAMPLE USE on the FRONTEND: send only the fields that changed; image replaces the current one, removeImage clears it
+fetch('http://localhost:5050/update/FlooringProduct', {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json', 'user-session-token': token },
+    body: JSON.stringify({ productID: 3, product: { unitPrice: 3.95 }, image: null, removeImage: false })
+});
+*/
+app.patch('/update/FlooringProduct', authenticateToken, requireContractor, async (request, response) => {
+    const { productID, product = {}, image = null, removeImage = false } = request.body ?? {};
+
+    const decodedImage = image ? decodeProductImage(image) : null;
+    if (decodedImage?.error) return response.status(400).json({ success: false, error: decodedImage.error });
+
+    try
+    {
+        const db = dbService.getInstance().getProductSRV();
+        const result = await db.updateProduct(productID, product);
+        if (!result.ok) return response.status(result.notFound ? 404 : 400).json({ success: false, error: result.errors.join(' ') });
+
+        const id = result.product.productID;
+        const oldImagePath = result.product.imagePath ?? null;
+
+        if (decodedImage)
+        {
+            await db.setProductImagePath(id, await saveProductImage(id, decodedImage));
+            await deleteProductImage(oldImagePath);
+        }
+        else if (removeImage === true && oldImagePath)
+        {
+            await db.setProductImagePath(id, null);
+            await deleteProductImage(oldImagePath);
+        }
+
+        return response.json({ success: true, data: await db.getProductById(id) });
+    }
+    catch (err)
+    {
+        console.error('PATCH /update/FlooringProduct error:', err);
+        const message = productDbErrorMessage(err);
+        return response.status(message ? 400 : 500).json({ success: false, error: message ?? 'Failed to update the product.' });
+    }
+});
+
+app.delete('/delete/FlooringProduct/:flooringProductID', authenticateToken, requireContractor, async (request, response) => {
+    try
+    {
+        const db = dbService.getInstance().getProductSRV();
+        const result = await db.deleteProduct(request.params.flooringProductID);
+        if (!result.ok) return response.status(result.notFound ? 404 : 409).json({ success: false, error: result.error });
+
+        await deleteProductImage(result.imagePath);
+        return response.json({ success: true });
+    }
+    catch (err)
+    {
+        console.error('DELETE /delete/FlooringProduct error:', err);
+        const message = /foreign key/i.test(String(err?.message)) ? 'This product is still used by a room, quote or order.' : 'Failed to delete the product.';
+        return response.status(/foreign key/i.test(String(err?.message)) ? 409 : 500).json({ success: false, error: message });
+    }
+});
+
+/** Loads the room and checks that the signed-in client owns its request. Sends the error response itself and returns null on failure. */
+async function loadClientRoom(request, response, flooringProjectID, roomName)
+{
+    if (request.role !== ROLES.CLIENT || !request.userNumericalID)
+    { response.status(403).json({ success: false, error: 'Only the client who owns this request can choose its flooring.' }); return null; }
+
+    const db = dbService.getInstance().getProjectRequestSRV();
+    const room = await db.getRoomWithRequest(flooringProjectID, roomName);
+    if (!room || Number(room.clientID) !== Number(request.userNumericalID))
+    { response.status(404).json({ success: false, error: 'Room not found.' }); return null; }
+
+    return room;
+}
+
+// Client mode check: the room, its request status and whether the client may still change its flooring
+app.get('/search/RoomArea/:flooringProjectID/:roomName', authenticateToken, async (request, response) => {
+    try
+    {
+        const room = await loadClientRoom(request, response, request.params.flooringProjectID, request.params.roomName);
+        if (!room) return;
+        return response.json({ success: true, data: room });
+    }
+    catch (err)
+    {
+        console.error('GET /search/RoomArea error:', err);
+        return response.status(500).json({ success: false, error: 'Failed to load the room.' });
+    }
+});
+
+/* EXAMPLE USE on the FRONTEND: send productID to choose a product, or categoryName to choose only a category
+fetch('http://localhost:5050/update/RoomArea/product', {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json', 'user-session-token': token },
+    body: JSON.stringify({ flooringProjectID: 6, roomName: 'Kitchen', productID: 6 })
+});
+*/
+app.patch('/update/RoomArea/product', authenticateToken, async (request, response) => {
+    const { flooringProjectID, roomName, productID = null, categoryName = null } = request.body ?? {};
+
+    try
+    {
+        const room = await loadClientRoom(request, response, flooringProjectID, roomName);
+        if (!room) return;
+        if (!room.canChangeFlooring)
+        { return response.status(409).json({ success: false, error: 'This request already has an accepted quote or is closed, so its rooms can no longer change.' }); }
+
+        let chosenProductID = null; let chosenCategory = null;
+        if (productID !== null && productID !== undefined)
+        {
+            const product = await dbService.getInstance().getProductSRV().getProductById(productID);
+            if (!product) return response.status(404).json({ success: false, error: 'Product not found.' });
+            chosenProductID = product.productID;
+        }
+        else if (typeof categoryName === 'string' && categoryName.trim())
+        {
+            const { categories } = await dbService.getInstance().getProductSRV().getProductFilters();
+            if (!categories.includes(categoryName.trim())) return response.status(400).json({ success: false, error: 'That category does not exist.' });
+            chosenCategory = categoryName.trim();
+        }
+        else
+        { return response.status(400).json({ success: false, error: 'Choose a product or a category.' }); }
+
+        const db = dbService.getInstance().getProjectRequestSRV();
+        await db.setRoomDesiredFlooring(room.requestID, room.roomName, { productID: chosenProductID, categoryName: chosenCategory });
+        return response.json({ success: true, data: await db.getRoomWithRequest(room.requestID, room.roomName) });
+    }
+    catch (err)
+    {
+        console.error('PATCH /update/RoomArea/product error:', err);
+        return response.status(500).json({ success: false, error: 'Failed to update the room.' });
+    }
+});
+
+// #endregion FLOORING PRODUCTS
 
 // #endregion USERS TABLE
 
