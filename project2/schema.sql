@@ -1,19 +1,6 @@
 -- =====================================================================
 -- DSE 6100 Project 2 - Flooring Business Database (Anna Johnson)
 -- Relational schema translated from the ER diagram.
--- Target: MySQL 8.0.16 or later (CHECK constraints are enforced from 8.0.16).
--- Text sizes: short = VARCHAR(50), medium = VARCHAR(100), long = TEXT.
---
--- Mapping notes
---   * Strong entities -> one table each, generated INT keys.
---   * Weak entities (RoomArea, QuoteItem, BillItem, Payment) -> composite
---     keys that include the owner's key; ON DELETE CASCADE from the owner.
---   * 1:N and N:1 relationships -> foreign key on the "many" side.
---   * 1:1 "becomes" (Quote -> Order) -> UNIQUE foreign key on InstallationOrder.
---   * M:N "uses" (Order -> Product) -> junction table OrderMaterialUsage.
---   * Derived attributes -> generated columns (line quantity/total) or
---     views (request, quote and bill totals).
---   * "Order" is a reserved word in SQL, so the table is InstallationOrder.
 -- =====================================================================
 
 DROP VIEW  IF EXISTS BillTotals;
@@ -92,6 +79,7 @@ CREATE TABLE FlooringProduct (
     widthIn       DECIMAL(6,2)   NULL,
     sqFtPerBox    DECIMAL(6,2)   NULL,
     description   TEXT           NULL,
+    imagePath     TEXT           NULL,              -- image file in the assets folder; NULL = no image
     categoryName  VARCHAR(50)    NOT NULL,
     FOREIGN KEY (categoryName) REFERENCES FlooringCategory(categoryName),
     -- Dimensions: both parts or neither.
@@ -109,8 +97,9 @@ CREATE TABLE FlooringRequest (
     requestID          INT           AUTO_INCREMENT PRIMARY KEY,
     clientID           INT           NOT NULL,
     serviceAddressID   INT           NOT NULL,
+    submittedAt        DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP,
     preferredStartDate DATE          NOT NULL,
-    preferredEndDate   DATE          NULL,            -- NULL = single date, TODO: Add submitted at date
+    preferredEndDate   DATE          NULL,            -- NULL = single date
     proposedBudget     DECIMAL(10,2) NOT NULL CHECK (proposedBudget > 0),
     notes              TEXT          NULL,
     status             ENUM('submitted','rejected','negotiating','accepted','cancelled','completed')

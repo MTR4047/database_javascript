@@ -1,0 +1,749 @@
+// Backend: application services, accessible by URIs
+
+import express from 'express';
+import cors from 'cors';
+import crypto from 'crypto'; // Session tokensss
+import dotenv from 'dotenv';
+import fs from 'fs/promises';
+import path from 'path';
+import { fileURLToPath } from 'url';
+import dbService from './db.js'; 
+import { SESSION_TIMEOUT_MS, UPDATE_THRESHOLD_MS, CHECK_INTERVAL_MS, BUCKET_MS, SessionExpirationBuckets, ROLES, SSID_USER_TOKEN, SSID_USER_ID } from '../Public/sessionMGMT.js';
+import { ADDRESS_TC, CLIENT_TC, fixPage, userID_alias } from '../Public/constants.js';
+
+dotenv.config();
+const app = express();
+app.use(cors());
+app.use(express.json({ limit: '8mb' })) // 8 MB fits a 5 MB product image sent as base64
+app.use(express.urlencoded({extended: false}));
+
+// #region Authentication & Client Management
+
+/**
+ * @typedef {Object} UserSession
+ * @property {number} userNumericalID
+ * @property {string} [email]
+ * @property {string} role
+ * @property {number} lastActive
+ * @property {number} lastUpdated
+ * @property {number|string|undefined} bucketKey
+ */
+
+/** @type {Map<string, UserSession>} */ const activeUserSessions = new Map();
+// const SESSION_TIMEOUT_MS = 10.5 * 60 * 1000; // 10.5 minutes in milliseconds
+// const UPDATE_THRESHOLD_MS = 2 * 60 * 1000; // Update when necessary, 2 minute update threshold
+
+// #region CLEANUP
+
+/* // Inefficient, O(N)
+setInterval(() => {
+    const now = Date.now();
+    for (const [token, session] of activeUserSessions.entries()) // Parse through the active sessions to see 
+    {
+        if (now - session.lastActive > SESSION_TIMEOUT_MS) 
+        { activeUserSessions.delete(token); }
+    }
+}, 120 * 1000); // Run every two minutes, if session has been inactive for longer than 10.5 minutes, PERISH IT
+*/
+
+const sessionBuckets = new SessionExpirationBuckets(BUCKET_MS);
+
+setInterval(() => {
+    const now = Date.now();
+    const candidateTokens = sessionBuckets.collectExpiredTokens(now);
+
+    for (const token of candidateTokens) 
+    {
+        const session = activeUserSessions.get(token);
+        
+        if (session && now - session.lastActive > SESSION_TIMEOUT_MS) 
+        { activeUserSessions.delete(token); }
+    }
+    
+}, BUCKET_MS); // Perform cleanup operations every minute
+
+// #endregion CLEANUP
+
+// Helper to register a session
+
+
+function registerSession(token, numericalID, email, sessionDate = Date.now(), role = ROLES.CLIENT) 
+{
+    const session = { userNumericalID: numericalID, [userID_alias]: email, role: role, lastActive: sessionDate, lastUpdated: sessionDate, bucketKey: undefined };
+    session.bucketKey = sessionBuckets.addTokenToBucket(token, sessionDate + SESSION_TIMEOUT_MS);
+    activeUserSessions.set(token, session);
+}
+
+function deregisterSession(token) 
+{
+    if (!token || typeof token !== 'string') return false;
+
+    const session = activeUserSessions.get(token);
+    if (!session) return false;
+
+    sessionBuckets.removeTokenFromBucket(token, session.bucketKey);
+    return activeUserSessions.delete(token);
+}
+
+// Helper to validate incoming tokens on protected endpoints
+function authenticateToken(request, response, next) 
+{
+    const token = request.headers[SSID_USER_TOKEN];
+    
+    if (!token || !activeUserSessions.has(token)) {
+        return response.status(401).json({ success: false, error: 'Unauthorized. Please log in.' });
+    }
+
+    const session = activeUserSessions.get(token);
+    const now = Date.now();
+
+    if (now - session.lastActive > SESSION_TIMEOUT_MS) {
+        activeUserSessions.delete(token);
+        if (session.bucketKey !== undefined && sessionBuckets.buckets.has(session.bucketKey)) 
+        { sessionBuckets.buckets.get(session.bucketKey).delete(token); }
+
+        return response.status(401).json({ success: false, error: 'Session expired due to inactivity. Please sign in again.' });
+    }
+
+    // Throttled Sliding Window: Only update the expiration time if it's been longer than the threshold
+    // We have to note that lastActive would not be fully accurate as long as there is a update threshold MS
+    if (now - session.lastUpdated > UPDATE_THRESHOLD_MS) {
+        session.lastActive = now;
+        session.lastUpdated = now; // Track when we last bumped the expiration
+
+        sessionBuckets.moveTokenToNewBucket(token, session, now + SESSION_TIMEOUT_MS);
+    }
+
+    // Note that, if we have authenticate token as "parameter" on the endpoint, it becomes a middleware function!!
+    // Attach using the shared alias ("email") and extract the identifier value from `session`
+    request[userID_alias] = session[userID_alias];
+    request.role = session.role;
+    request.userNumericalID = session.userNumericalID;
+    
+    next();
+}
+
+// Ping endpoint for the frontend heartbeat
+app.post('/api/session/ping', authenticateToken, (request, response) => {
+    // authenticateToken middleware automatically updates `lastActive` if valid and within update threshold period
+    response.json({ success: true, message: 'Session revived.' });
+});
+
+// If the request reaches this point, authenticateToken has already passed, meaning the session exists, is active, and hasn't timed out.
+app.post('/validateUserSession', authenticateToken, (request, response) => {
+    const userID = request.body?.[userID_alias]; // const { username: userID } = request.body; // Username from frontend sessionStorage
+    const serverSessionUserID = request[userID_alias];
+
+    // Check if the frontend value matches the token's true owner on the server
+    if (userID && userID !== serverSessionUserID) 
+    { return response.status(401).json({ success: false, error: 'Session security violation: User identifier mismatch. Please sign in again.' }); }
+
+    const role = request.role;
+
+    response.json({ success: true, message: "Session exists", [userID_alias]: serverSessionUserID, role: role });
+});
+
+app.post('/update/Clients/signIn', (request, response) => {
+    const userID = request.body?.[userID_alias]; 
+    const { password } = request.body;
+    const db = dbService.getInstance().getClientSRV(); // Note that this function primarily deals with the Clients table
+    const result = db.signInUser(userID, password);
+
+    result.then(userData => {
+        if (userData) 
+        {
+            let token = crypto.randomUUID();
+            while (activeUserSessions.has(token)) { token = crypto.randomUUID(); } // AVOID DUPLICATES
+            const now = Date.now();        
+
+            registerSession(token, userData.clientID, userData.email, now, userData.role); // Store session with timestamp            
+            response.json({ success: true, data: userData, token: token, activeTime: now }); 
+        } 
+        else { response.status(401).json({ success: false, error: 'Invalid user ID or password.' }); }
+    })
+    .catch(err => {
+        console.error(err);
+        response.status(500).json({ success: false, error: 'Server error during sign in.' });
+    });
+});
+
+app.post('/update/Clients/signOut', authenticateToken, (request, response) => {
+    const token = request.headers[SSID_USER_TOKEN];    
+    if (token) { deregisterSession(token); }
+    
+    response.json({ success: true, message: 'Signed out successfully.' });
+});
+
+app.post('/insert/Clients', (request, response) => {
+    const userID = request.body?.[userID_alias]; 
+    const { password, clientDetails, address, creditCard } = request.body;
+    const db = dbService.getInstance().getClientSRV(); 
+
+    db.insertNewUser(userID, password, clientDetails, address, creditCard).then(userData => {
+        if (userData) 
+        {
+            let token = crypto.randomUUID();
+            while (activeUserSessions.has(token)) { token = crypto.randomUUID(); } // AVOID DUPLICATES
+            const now = Date.now();
+            const role = ROLES.CLIENT; // Ana's admin account will always exist prior, so insert does not make sense
+
+            registerSession(token, userData.clientID, userData.email, now, role); // Store session with timestamp
+            
+            response.json({ success: true, data: userData, token: token, activeTime: now }); 
+        } 
+        else { response.status(400).json({ success: false, error: 'Registration failed or user already exists.' }); }
+    })
+    .catch(err => {
+        console.error(err);
+        response.status(500).json({ success: false, error: 'Server error during registration.' });
+    });
+});
+
+// #endregion Authentication
+
+// #region CLIENTS TABLE
+
+// Here, because we have a special case of "all" where we have to call another function, we both map this and have an endpoint
+app.get('/search/Clients/name/:name/:page', authenticateToken, (request, response) => 
+{
+    const {name} = request.params; console.log(name);
+    const page = parseInt(request.params.page, 10) || 1;
+    let result;
+
+    const db = dbService.getInstance().getClientSRV();
+    if(name.toLowerCase() === "all") result = db.getAllUsersData(page, 100);
+    else result =  db.searchByUsersName(page, name); // call a DB function
+
+    result.then(data => response.json({data: data})).catch(err => console.log(err));
+});
+
+/* Here, on the app.js, we have to pass something like 
+fetch('http://localhost:5050/update/Clients', {
+    method: 'PATCH',
+    headers: {
+        'Content-Type': 'application/json',
+        'user-session-token': sessionToken,
+        'user-id-name': email // email is editable! So we must pass this as a header
+    },
+    body: JSON.stringify({
+        email: 'johndoe',   // Checked against request.email, only sent if it's to be edited
+        firstname: 'Jane',     // Extracted into updateData
+        lastname: 'Smith'      // Extracted into updateData
+    })
+})
+.then(res => res.json())
+.then(data => console.log(data));
+*/
+app.patch('/update/Clients', authenticateToken, (request, response) => {
+    console.log("app: Clients update is called");
+
+    const serverSessionUserID = request[userID_alias];
+    const headerUserID = request.headers[SSID_USER_ID]?.trim().toLowerCase();
+
+    if (typeof serverSessionUserID !== 'string' || serverSessionUserID.trim() === '' || !headerUserID || headerUserID !== serverSessionUserID.trim().toLowerCase()) 
+    { return response.status(403).json({ success: false, error: 'User must be authenticated and provide their current user ID in the header.' }); }
+
+    const updateData = { ...(request.body ?? {}) };
+    if (Object.keys(updateData).length === 0) 
+    { return response.status(400).json({ success: false, error: 'No update fields provided.' }); }
+
+    const db = dbService.getInstance().getClientSRV();
+    const result = db.updateDetailsByUserID(updateData, serverSessionUserID);
+
+    result.then((updatedRows) => {
+        if (!updatedRows) 
+        { return response.status(400).json({ success: false, error: 'Profile could not be updated. Check the values and try again.' }); }
+
+        const normalizedCurrentEmail = serverSessionUserID.trim().toLowerCase();
+        const requestedNewEmail = typeof updateData[userID_alias] === 'string' ? updateData[userID_alias].trim().toLowerCase(): '';
+        const emailChanged = Boolean(requestedNewEmail && requestedNewEmail !== normalizedCurrentEmail);
+        const finalEmail = emailChanged ? requestedNewEmail : serverSessionUserID;
+
+        if (emailChanged) 
+        {
+            const token = request.headers[SSID_USER_TOKEN];
+            if (token && activeUserSessions?.has(token)) 
+            {
+                const session = activeUserSessions.get(token);
+                session[userID_alias] = finalEmail;
+            }
+        }
+
+        return response.json({ success: true, [userID_alias]: finalEmail, userIDChanged: emailChanged });
+    })
+    .catch((err) => {
+        console.error('PATCH /update/Clients error:', err);
+        return response.status(500).json({ success: false, error: 'Server error during profile update.' });
+    });
+});
+
+/* EXAMPLE USE on the FRONTEND, note how we send in the page number 
+fetch('/search/AddressFlooringRequests/1', {
+    method: 'POST',
+    headers: { 
+        'Content-Type': 'application/json',
+        'user-session-token': ${token},
+        'html-origin': 'AddressView.html'
+    },
+    body: JSON.stringify({
+        clientID: 1,
+        addressID: null
+    })
+});
+*/
+app.post('/search/AddressFlooringRequests/:page', authenticateToken, async (request, response) => 
+{
+    const page = fixPage(request.params.page);
+
+    const rawAddressID = request.body?.[ADDRESS_TC.addressID] ?? request.body?.addressID ?? null;
+    const rawClientID = request.body?.[CLIENT_TC.clientID] ?? request.body?.clientID ?? null;
+    const addressID = rawAddressID != null && String(rawAddressID).trim() !== '' ? rawAddressID: null;
+
+    const isContractor = request.role === ROLES.CONTRACTOR;
+    const sessionNumericalID = request.userNumericalID ?? null;
+
+    let clientID = null;
+
+    if (!isContractor) 
+    {
+        if (!sessionNumericalID) 
+        { return response.status(401).json({ success: false, message: 'A client must provide an authenicated session client ID.' }); }
+
+        // Ignore any clientID sent in body for non-contractors; always use session ID
+        clientID = sessionNumericalID;
+    } 
+    else 
+    {
+        // Contractor can supply a target clientID in the body, or omit it when querying by addressID
+        clientID = rawClientID != null && String(rawClientID).trim() !== '' ? rawClientID: null;
+    }
+
+    if (addressID === null && clientID === null) 
+    { return response.status(400).json({ success: false, message: 'Either addressID or clientID is required.' }); }
+
+    const origin = String(request.get('html-origin') || '').toLowerCase();
+    const isAddressView = origin.includes('addressview');
+    const isClientDashboard = origin.includes('clientdashboard');
+
+    const omitServiceAddress = typeof request.body?.omitServiceAddress === 'boolean' ? request.body.omitServiceAddress: isAddressView;
+    const omitProjectID = typeof request.body?.omitProjectID === 'boolean' ? request.body.omitProjectID: isClientDashboard;
+    const omitPrimaryColumn = typeof request.body?.omitPrimaryColumn === 'boolean' ? request.body.omitPrimaryColumn: !isAddressView;
+
+    try 
+    {
+        const db = dbService.getInstance().getProjectRequestSRV();
+        const rows = await db.getAddressFlooringRequests({ addressID, clientID, page, omitServiceAddress, omitPrimaryColumn, omitProjectID});
+        return response.status(200).json({ success: true, page, data: rows });
+    } 
+    catch (err) 
+    {
+        console.error('Error in POST /search/AddressFlooringRequests/:page:', err);
+        return response.status(500).json({ success: false, message: 'Failed to load flooring requests.' });
+    }
+});
+
+/* EXAMPLE USE on the FRONTEND, note how we send in the page number 
+fetch('/search/AddressFlooringRequests/1', {
+    method: 'POST',
+    headers: { 
+        'Content-Type': 'application/json',
+        'user-session-token': ${token}
+    },
+    body: JSON.stringify({
+        addressID: 1
+    })
+});
+*/
+app.post('/search/AddressID', authenticateToken, async (request, response) => {
+    const sessionClientID = request.userNumericalID;
+    const bodyAddressID = request.body?.[ADDRESS_TC.addressID] ?? request.body?.addressID ?? null;
+    const isContractor = request.role === ROLES.CONTRACTOR;
+
+    if (bodyAddressID === null || bodyAddressID === undefined || String(bodyAddressID).trim() === '') 
+    { return response.status(400).json({ success: false, message: 'Address ID is required.' }); }
+
+    try 
+    {
+        const db = dbService.getInstance().getClientSRV();
+
+        if (isContractor) 
+        {
+            const address = await db.getAddressById(bodyAddressID);
+            if (!address) { return response.status(404).json({ success: false, message: 'Address not found.' }); }
+            return response.status(200).json({ success: true, data: address });
+        }
+
+        if (!sessionClientID) 
+        { return response.status(401).json({ success: false, message: 'Authenticated client ID is missing.' }); }
+
+        const hasAccess = await db.canClientAccessAddress(bodyAddressID, sessionClientID);
+        if (!hasAccess) { return response.status(403).json({ success: false, message: 'Access denied for this address.' }); }
+
+        // We can omit sending in the clientID here, because providing it checks if the client has access again
+        const address = await db.getAddressById(bodyAddressID);
+        if (!address) { return response.status(404).json({ success: false, message: 'Address not found.' }); }
+
+        return response.status(200).json({ success: true, data: address });
+    } 
+    catch (err) 
+    {
+        console.error('Error in POST /search/AddressID:', err);
+        return response.status(500).json({ success: false, message: 'Failed to retrieve address details.' });
+    }
+});
+
+// #region ADMNISTRATOR DASHBOARD SEARCH OPERATIONS
+
+// Map of allowed search operations
+const ADMIN_DASHBOARD_ACTIONS = new Map([
+    [1, async (db, page) =>                 { return await db.returnBestCustomers(page) } ],
+    [2, async (db, page) =>                 { return await db.returnWindowShoppers(page) } ],
+    [3, async (db, page, params = {}) =>    { return await db.returnMonthlySales(page, params?.year, params?.month) } ],
+    [4, async (db, page) =>                 { return await db.returnInactiveClients(page) } ],
+    [5, async (db, page) =>                 { return await db.returnLargestFlooringProjects(page) } ],
+    [6, async (db, page, params = {}) =>    { return await db.returnMostPopularMaterials(page, params?.groupBy) } ],
+    [7, async (db, page) =>                 { return await db.returnMaterialCostAnalysis(page) } ],
+    [8, async (db, page) =>                 { return await db.returnOverdueBills(page) } ],
+    [9, async (db, page) =>                 { return await db.returnProblemCustomers(page) } ],
+    [10, async (db, page) =>                { return await db.returnExcellentCustomers(page) } ]
+]);
+
+Object.freeze(ADMIN_DASHBOARD_ACTIONS);
+
+/* EXAMPLE USE on the FRONTEND, note how we send in the page number 
+fetch('/search/Dashboard/1/1', {
+    method: 'POST',
+    headers: { 
+        'Content-Type': 'application/json',
+        'user-session-token': ${token},
+    },
+    body: JSON.stringify({
+        params: {}
+    })
+}).then(res => res.json()).then(result => console.log(result.data));
+*/
+app.post('/search/Dashboard/:queryNumber/:page', authenticateToken, async (request, response) => {
+    const { params = {} } = request.body ?? {};
+    const action = Number(request.params.queryNumber);
+    const page = fixPage(request.params.page);
+
+    if (request.role !== ROLES.CONTRACTOR) 
+    {
+        console.log(`Unauthorized search action: '${action}'`);
+        return response.status(403).json({ success: false, message: `Unauthorized search action, session ID must be of the ${ROLES.CONTRACTOR} role: '${request.role} REQUESTING ACTION ${action}'` });
+    }
+
+    const searchFunc = ADMIN_DASHBOARD_ACTIONS.get(action);
+    if (!searchFunc) 
+    {
+        console.log(`Invalid or unauthorized search action: '${action}'`);
+        return response.status(400).json({ success: false, message: `Invalid or unauthorized search action: '${action}'` });
+    }
+
+    try 
+    {
+        const db = dbService.getInstance();
+        const data = await searchFunc(db, page, params);
+        return response.json({ data });
+    } 
+    catch (err) 
+    {
+        console.error('Search action failed:', err);
+        return response.status(500).json({
+            success: false,
+            message: 'Database query execution failed.'
+        });
+    }
+});
+
+// #endregion
+
+// #endregion USERS TABLE
+
+// #region FLOORING PRODUCTS (FlooringProducts.html)
+
+// Product images are saved in Frontend/assets/products, so Apache serves them next to the pages.
+// The database stores the path relative to the Frontend folder, e.g. 'assets/products/product-3-1732912345678.png'.
+const PRODUCT_IMAGE_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '../Frontend/assets/products');
+const PRODUCT_IMAGE_URL_PREFIX = 'assets/products/';
+const PRODUCT_IMAGE_TYPES = new Map([ ['image/png', 'png'], ['image/jpeg', 'jpg'], ['image/webp', 'webp'], ['image/gif', 'gif'] ]);
+const PRODUCT_IMAGE_MAX_BYTES = 5 * 1024 * 1024; // 5 MB
+
+/** Decodes an image sent as a data URL ("data:image/png;base64,...").
+ * @returns {{buffer: Buffer, extension: string} | {error: string}} */
+function decodeProductImage(dataUrl)
+{
+    const match = typeof dataUrl === 'string' ? dataUrl.match(/^data:([a-z/+]+);base64,([A-Za-z0-9+/=]+)$/) : null;
+    if (!match || !PRODUCT_IMAGE_TYPES.has(match[1])) return { error: 'The image must be a PNG, JPEG, WebP or GIF file.' };
+
+    const buffer = Buffer.from(match[2], 'base64');
+    if (buffer.length === 0) return { error: 'The image file is empty.' };
+    if (buffer.length > PRODUCT_IMAGE_MAX_BYTES) return { error: 'The image must be 5 MB or smaller.' };
+
+    return { buffer, extension: PRODUCT_IMAGE_TYPES.get(match[1]) };
+}
+
+/** Writes the decoded image to the assets folder and returns its relative path. */
+async function saveProductImage(productID, image)
+{
+    await fs.mkdir(PRODUCT_IMAGE_DIR, { recursive: true });
+    const fileName = `product-${productID}-${Date.now()}.${image.extension}`;
+    await fs.writeFile(path.join(PRODUCT_IMAGE_DIR, fileName), image.buffer);
+    return PRODUCT_IMAGE_URL_PREFIX + fileName;
+}
+
+/** Deletes an image previously saved by saveProductImage; ignores anything outside the assets folder. */
+async function deleteProductImage(imagePath)
+{
+    if (typeof imagePath !== 'string' || !imagePath.startsWith(PRODUCT_IMAGE_URL_PREFIX)) return;
+
+    const fileName = path.basename(imagePath);
+    try { await fs.unlink(path.join(PRODUCT_IMAGE_DIR, fileName)); }
+    catch (err) { if (err.code !== 'ENOENT') console.error('Could not delete product image:', err); }
+}
+
+/** Middleware: only the contractor (Anna) can add, edit or delete products. */
+function requireContractor(request, response, next)
+{
+    if (request.role === ROLES.CONTRACTOR) return next();
+    return response.status(403).json({ success: false, error: 'Only the contractor can manage flooring products.' });
+}
+
+/** Turns a database error into a message the page can show. */
+function productDbErrorMessage(err)
+{
+    const message = String(err?.message ?? '');
+    if (/foreign key/i.test(message)) return 'That category does not exist.';
+    if (/check constraint/i.test(message)) return 'Some values break the product rules (dimensions, price or box coverage).';
+    return null;
+}
+
+// Filter dropdown options for the toolbar
+app.get('/search/FlooringProduct/filters', authenticateToken, async (request, response) => {
+    try
+    {
+        const db = dbService.getInstance().getProductSRV();
+        return response.json({ success: true, data: await db.getProductFilters() });
+    }
+    catch (err)
+    {
+        console.error('GET /search/FlooringProduct/filters error:', err);
+        return response.status(500).json({ success: false, error: 'Failed to load the product filters.' });
+    }
+});
+
+// One product, used when the URL has flooringProductID
+app.get('/search/FlooringProduct/id/:flooringProductID', authenticateToken, async (request, response) => {
+    try
+    {
+        const db = dbService.getInstance().getProductSRV();
+        const product = await db.getProductById(request.params.flooringProductID);
+        if (!product) return response.status(404).json({ success: false, error: 'Product not found.' });
+        return response.json({ success: true, data: product });
+    }
+    catch (err)
+    {
+        console.error('GET /search/FlooringProduct/id error:', err);
+        return response.status(500).json({ success: false, error: 'Failed to load the product.' });
+    }
+});
+
+/* EXAMPLE USE on the FRONTEND (all filters are optional)
+fetch('http://localhost:5050/search/FlooringProduct/1?category=hardwood&name=oak&minPrice=2&maxPrice=5&color=Natural&dimensions=24x12', {
+    headers: { 'user-session-token': token }
+});
+*/
+app.get('/search/FlooringProduct/:page', authenticateToken, async (request, response) => {
+    try
+    {
+        const { category, name, minPrice, maxPrice, color, dimensions } = request.query ?? {};
+        const db = dbService.getInstance().getProductSRV();
+        const result = await db.searchProducts({ page: fixPage(request.params.page), category, name, minPrice, maxPrice, color, dimensions });
+        return response.json({ success: true, page: fixPage(request.params.page), data: result.rows, hasNextPage: result.hasNextPage });
+    }
+    catch (err)
+    {
+        console.error('GET /search/FlooringProduct/:page error:', err);
+        return response.status(500).json({ success: false, error: 'Failed to load products.' });
+    }
+});
+
+/* EXAMPLE USE on the FRONTEND: image is an optional data URL from FileReader.readAsDataURL
+fetch('http://localhost:5050/insert/FlooringProduct', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'user-session-token': token },
+    body: JSON.stringify({ product: { productName: 'Oak Plank', manufacturer: 'Bruce', categoryName: 'hardwood', unitPrice: 4, pricingUnit: 'sq_ft' }, image: 'data:image/png;base64,...' })
+});
+*/
+app.post('/insert/FlooringProduct', authenticateToken, requireContractor, async (request, response) => {
+    const { product = {}, image = null } = request.body ?? {};
+
+    // Check the image before inserting, so a bad image doesn't leave a half-saved product
+    const decodedImage = image ? decodeProductImage(image) : null;
+    if (decodedImage?.error) return response.status(400).json({ success: false, error: decodedImage.error });
+
+    try
+    {
+        const db = dbService.getInstance().getProductSRV();
+        const result = await db.insertProduct(product);
+        if (!result.ok) return response.status(400).json({ success: false, error: result.errors.join(' ') });
+
+        if (decodedImage)
+        {
+            const imagePath = await saveProductImage(result.productID, decodedImage);
+            await db.setProductImagePath(result.productID, imagePath);
+        }
+
+        return response.status(201).json({ success: true, data: await db.getProductById(result.productID) });
+    }
+    catch (err)
+    {
+        console.error('POST /insert/FlooringProduct error:', err);
+        const message = productDbErrorMessage(err);
+        return response.status(message ? 400 : 500).json({ success: false, error: message ?? 'Failed to add the product.' });
+    }
+});
+
+/* EXAMPLE USE on the FRONTEND: send only the fields that changed; image replaces the current one, removeImage clears it
+fetch('http://localhost:5050/update/FlooringProduct', {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json', 'user-session-token': token },
+    body: JSON.stringify({ productID: 3, product: { unitPrice: 3.95 }, image: null, removeImage: false })
+});
+*/
+app.patch('/update/FlooringProduct', authenticateToken, requireContractor, async (request, response) => {
+    const { productID, product = {}, image = null, removeImage = false } = request.body ?? {};
+
+    const decodedImage = image ? decodeProductImage(image) : null;
+    if (decodedImage?.error) return response.status(400).json({ success: false, error: decodedImage.error });
+
+    try
+    {
+        const db = dbService.getInstance().getProductSRV();
+        const result = await db.updateProduct(productID, product);
+        if (!result.ok) return response.status(result.notFound ? 404 : 400).json({ success: false, error: result.errors.join(' ') });
+
+        const id = result.product.productID;
+        const oldImagePath = result.product.imagePath ?? null;
+
+        if (decodedImage)
+        {
+            await db.setProductImagePath(id, await saveProductImage(id, decodedImage));
+            await deleteProductImage(oldImagePath);
+        }
+        else if (removeImage === true && oldImagePath)
+        {
+            await db.setProductImagePath(id, null);
+            await deleteProductImage(oldImagePath);
+        }
+
+        return response.json({ success: true, data: await db.getProductById(id) });
+    }
+    catch (err)
+    {
+        console.error('PATCH /update/FlooringProduct error:', err);
+        const message = productDbErrorMessage(err);
+        return response.status(message ? 400 : 500).json({ success: false, error: message ?? 'Failed to update the product.' });
+    }
+});
+
+app.delete('/delete/FlooringProduct/:flooringProductID', authenticateToken, requireContractor, async (request, response) => {
+    try
+    {
+        const db = dbService.getInstance().getProductSRV();
+        const result = await db.deleteProduct(request.params.flooringProductID);
+        if (!result.ok) return response.status(result.notFound ? 404 : 409).json({ success: false, error: result.error });
+
+        await deleteProductImage(result.imagePath);
+        return response.json({ success: true });
+    }
+    catch (err)
+    {
+        console.error('DELETE /delete/FlooringProduct error:', err);
+        const message = /foreign key/i.test(String(err?.message)) ? 'This product is still used by a room, quote or order.' : 'Failed to delete the product.';
+        return response.status(/foreign key/i.test(String(err?.message)) ? 409 : 500).json({ success: false, error: message });
+    }
+});
+
+/** Loads the room and checks that the signed-in client owns its request. Sends the error response itself and returns null on failure. */
+async function loadClientRoom(request, response, flooringProjectID, roomName)
+{
+    if (request.role !== ROLES.CLIENT || !request.userNumericalID)
+    { response.status(403).json({ success: false, error: 'Only the client who owns this request can choose its flooring.' }); return null; }
+
+    const db = dbService.getInstance().getProjectRequestSRV();
+    const room = await db.getRoomWithRequest(flooringProjectID, roomName);
+    if (!room || Number(room.clientID) !== Number(request.userNumericalID))
+    { response.status(404).json({ success: false, error: 'Room not found.' }); return null; }
+
+    return room;
+}
+
+// Client mode check: the room, its request status and whether the client may still change its flooring
+app.get('/search/RoomArea/:flooringProjectID/:roomName', authenticateToken, async (request, response) => {
+    try
+    {
+        const room = await loadClientRoom(request, response, request.params.flooringProjectID, request.params.roomName);
+        if (!room) return;
+        return response.json({ success: true, data: room });
+    }
+    catch (err)
+    {
+        console.error('GET /search/RoomArea error:', err);
+        return response.status(500).json({ success: false, error: 'Failed to load the room.' });
+    }
+});
+
+/* EXAMPLE USE on the FRONTEND: send productID to choose a product, or categoryName to choose only a category
+fetch('http://localhost:5050/update/RoomArea/product', {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json', 'user-session-token': token },
+    body: JSON.stringify({ flooringProjectID: 6, roomName: 'Kitchen', productID: 6 })
+});
+*/
+app.patch('/update/RoomArea/product', authenticateToken, async (request, response) => {
+    const { flooringProjectID, roomName, productID = null, categoryName = null } = request.body ?? {};
+
+    try
+    {
+        const room = await loadClientRoom(request, response, flooringProjectID, roomName);
+        if (!room) return;
+        if (!room.canChangeFlooring)
+        { return response.status(409).json({ success: false, error: 'This request already has an accepted quote or is closed, so its rooms can no longer change.' }); }
+
+        let chosenProductID = null; let chosenCategory = null;
+        if (productID !== null && productID !== undefined)
+        {
+            const product = await dbService.getInstance().getProductSRV().getProductById(productID);
+            if (!product) return response.status(404).json({ success: false, error: 'Product not found.' });
+            chosenProductID = product.productID;
+        }
+        else if (typeof categoryName === 'string' && categoryName.trim())
+        {
+            const { categories } = await dbService.getInstance().getProductSRV().getProductFilters();
+            if (!categories.includes(categoryName.trim())) return response.status(400).json({ success: false, error: 'That category does not exist.' });
+            chosenCategory = categoryName.trim();
+        }
+        else
+        { return response.status(400).json({ success: false, error: 'Choose a product or a category.' }); }
+
+        const db = dbService.getInstance().getProjectRequestSRV();
+        await db.setRoomDesiredFlooring(room.requestID, room.roomName, { productID: chosenProductID, categoryName: chosenCategory });
+        return response.json({ success: true, data: await db.getRoomWithRequest(room.requestID, room.roomName) });
+    }
+    catch (err)
+    {
+        console.error('PATCH /update/RoomArea/product error:', err);
+        return response.status(500).json({ success: false, error: 'Failed to update the room.' });
+    }
+});
+
+// #endregion FLOORING PRODUCTS
+
+// set up the web server listener
+dotenv.config();
+app.listen(process.env.PORT, 
+    () => {
+        console.log("I am listening on the configured port " + process.env.PORT)
+    }
+);

@@ -151,6 +151,20 @@ export default class ClientService
             // Abort if input validation failed
             if (!transformedUserID || !transformedPassword) { return false; }            
 
+            // Anna (the contractor) signs in with the credentials in .env; she has no Client row
+            const contractorEmail = process.env.CONTRACTOR?.trim().toLowerCase();
+            if (contractorEmail && transformedUserID === contractorEmail) 
+            {
+                if (transformedPassword !== process.env.CONTRACTOR_PASSWORD) { return false; }
+                return {
+                    [CLIENT_TC.clientID]: null,
+                    [CLIENT_TC.email]: contractorEmail,
+                    [CLIENT_TC.firstName]: 'Anna',
+                    [CLIENT_TC.lastName]: 'Johnson',
+                    role: userRoles.CONTRACTOR
+                };
+            }
+
             /*
             const success = await new Promise((resolve, reject) => {
                 const pwQuery = `SELECT ${CLIENT_TC.clientID}, ${CLIENT_TC.email}, ${CLIENT_TC.passwordHash}, ${CLIENT_TC.firstName}, ${CLIENT_TC.lastName} FROM ${CLIENT_TN} WHERE ${CLIENT_TC.email} LIKE ?`;
@@ -163,22 +177,19 @@ export default class ClientService
             */
             
             // Step 2: Verify a returned row and PBKDF2 hash against incoming password
-            const queryResults = this.runQuery(`SELECT ${CLIENT_TC.clientID}, ${CLIENT_TC.email}, ${CLIENT_TC.passwordHash}, ${CLIENT_TC.firstName}, ${CLIENT_TC.lastName} FROM ${CLIENT_TN} WHERE ${CLIENT_TC.email} LIKE ?`,
+            const queryResults = await this.runQuery(`SELECT ${CLIENT_TC.clientID}, ${CLIENT_TC.email}, ${CLIENT_TC.passwordHash}, ${CLIENT_TC.firstName}, ${CLIENT_TC.lastName} FROM ${CLIENT_TN} WHERE ${CLIENT_TC.email} LIKE ?`,
                 [transformedUserID]
             );
             if (!queryResults || queryResults.length === 0) return false; const user = queryResults[0];
             if (!verifyPasswordPBKDF2(transformedPassword, user[CLIENT_TC.passwordHash])) {return false;} // It's better to perform sanitization on the frontend, and hashing on the backend; though for this task, we stuck with sanitization in the backend as well
             
-            // Step 3: Add check to see if admin or client
-            const role = user[CLIENT_TC.email] === process.env.CONTRACTOR ? userRoles.CONTRACTOR: userRoles.CLIENT;
-
             // Return the newly created record using the custom non auto increment primary key            
             return {
                 [CLIENT_TC.clientID]: user[CLIENT_TC.clientID],
                 [CLIENT_TC.email]: user[CLIENT_TC.email],
                 [CLIENT_TC.firstName]: user[CLIENT_TC.firstName],
                 [CLIENT_TC.lastName]: user[CLIENT_TC.lastName],
-                role: role
+                role: userRoles.CLIENT
             };
         } 
         catch (error) { console.log(error); return false; }
@@ -216,6 +227,9 @@ export default class ClientService
             const invalidCC = Boolean(!transformedCardNumber || !transformedCardCVV || !transformedCardExpiry);
 
             if (invalidClnt || invalidAddr || invalidCC) { return false; }
+
+            // Anna's email is reserved for the contractor login in .env
+            if (transformedUserID === process.env.CONTRACTOR?.trim().toLowerCase()) { return false; }
 
             // 2. Start transaction
             await this.runQuery('BEGIN;'); inTransaction = true;

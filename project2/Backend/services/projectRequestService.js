@@ -9,6 +9,7 @@ export default class ProjectRequestService
     #connection;
     constructor(connection) { this.#connection = connection; }
     getInstance(connection) { this.#connection = connection; return this; }
+    updateConnection(connection) { this.#connection = connection; }
     runQuery(sql, params = []) { return DbService.runQuery(sql, params, this.#connection); }
 
     // #region FlooringProjectRequest TABLE
@@ -247,6 +248,50 @@ export default class ProjectRequestService
 
     // #endregion HELPER UPDATE FUNCS
 
+    // #region ROOM FLOORING CHOICE (FlooringProducts.html client mode)
+    // A room's flooring can only change while its request is still open and has no accepted quote
+    static ROOM_EDITABLE_REQUEST_STATUSES = new Set([ 'submitted', 'negotiating' ]);
+
+    /** The room plus what the server needs to decide whether this client may change it.
+     * @returns {Promise<Object|null>} the RoomArea columns plus clientID, requestStatus and hasAcceptedQuote, or null if not found
+     */
+    async getRoomWithRequest(requestID, roomName)
+    {
+        const RA = ProjectRequestService.ROOMAREA_SRV_TC; const RAT = ProjectRequestService.ROOMAREA_SRV_TN;
+        const R = ProjectRequestService.FLOORING_REQUEST_SRV_TC; const RT = ProjectRequestService.FLOORING_REQUEST_SRV_TN;
+        const Q = FinancialService.QUOTE_SRV_TC; const QT = FinancialService.QUOTE_SRV_TN;
+
+        const id = sanitizeInteger(requestID, true);
+        if (typeof id !== 'number' || typeof roomName !== 'string' || !roomName.trim()) return null;
+
+        const rows = await this.runQuery(`
+            SELECT ra.*, r.${R.clientID}, r.${R.status} AS requestStatus,
+                   EXISTS (SELECT 1 FROM ${QT} q WHERE q.${Q.requestID} = r.${R.requestID} AND q.${Q.status} = 'accepted') AS hasAcceptedQuote
+            FROM ${RAT} ra
+            JOIN ${RT} r ON r.${R.requestID} = ra.${RA.requestID}
+            WHERE ra.${RA.requestID} = ? AND ra.${RA.roomName} = ?
+            LIMIT 1`, [id, roomName.trim()]);
+
+        if (!rows[0]) return null;
+        const room = rows[0];
+        room.hasAcceptedQuote = Boolean(room.hasAcceptedQuote);
+        room.canChangeFlooring = !room.hasAcceptedQuote && ProjectRequestService.ROOM_EDITABLE_REQUEST_STATUSES.has(room.requestStatus);
+        return room;
+    }
+
+    /** Sets the room's desired product (clearing the category) or desired category (clearing the product);
+     * the schema's CHECK allows exactly one of the two. */
+    async setRoomDesiredFlooring(requestID, roomName, { productID = null, categoryName = null } = {})
+    {
+        const RA = ProjectRequestService.ROOMAREA_SRV_TC; const RAT = ProjectRequestService.ROOMAREA_SRV_TN;
+        const result = await this.runQuery(
+            `UPDATE ${RAT} SET ${RA.desiredProductID} = ?, ${RA.desiredCategoryName} = ? WHERE ${RA.requestID} = ? AND ${RA.roomName} = ?`,
+            [productID, productID === null ? categoryName : null, requestID, roomName]);
+        return result.affectedRows === 1;
+    }
+
+    // #endregion
+
     // #endregion
 
     // #region PHOTO TABLE
@@ -280,4 +325,4 @@ export default class ProjectRequestService
     // #endregion HELPER UPDATE FUNCS
 
     // #endregion
-}
+}
