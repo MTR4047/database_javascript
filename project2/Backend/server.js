@@ -65,7 +65,6 @@ setInterval(() => {
 
 // Helper to register a session
 
-
 function registerSession(token, numericalID, email, sessionDate = Date.now(), role = ROLES.CLIENT) 
 {
     const session = { userNumericalID: numericalID, [userID_alias]: email, role: role, lastActive: sessionDate, lastUpdated: sessionDate, bucketKey: undefined };
@@ -200,20 +199,261 @@ app.post('/insert/Clients', (request, response) => {
 
 // #endregion Authentication
 
-// #region CLIENTS TABLE
+// #region CLIENT DASHBOARD
 
-// Here, because we have a special case of "all" where we have to call another function, we both map this and have an endpoint
-app.get('/search/Clients/name/:name/:page', authenticateToken, (request, response) => 
-{
-    const {name} = request.params; console.log(name);
-    const page = parseInt(request.params.page, 10) || 1;
-    let result;
+function resolveTargetClientID(request, rawBodyClientID = null) {
+    const isContractor = request.role === ROLES.CONTRACTOR;
+    const sessionClientID = request.userNumericalID ?? null;
+    const hasExplicitBodyID = rawBodyClientID !== null && rawBodyClientID !== undefined && String(rawBodyClientID).trim() !== "";
 
-    const db = dbService.getInstance().getClientSRV();
-    if(name.toLowerCase() === "all") result = db.getAllUsersData(page, 100);
-    else result =  db.searchByUsersName(page, name); // call a DB function
+    if (!isContractor) 
+    {
+        if (!sessionClientID) 
+        { return { errorStatus: 401, message: "Authenticated client ID is missing." }; }
 
-    result.then(data => response.json({data: data})).catch(err => console.log(err));
+        if (hasExplicitBodyID && Number(sessionClientID) !== Number(rawBodyClientID)) 
+        { return { errorStatus: 400, message: "The client can only view or edit own details." }; }
+
+        return { [CLIENT_TC.clientID]: sessionClientID };
+    }
+
+    const candidate = hasExplicitBodyID ? rawBodyClientID: (request.query?.clientID ?? request.query?.[CLIENT_TC.clientID] ?? null);
+
+    if (candidate !== null && candidate !== undefined && String(candidate).trim() !== "") 
+    { return { [CLIENT_TC.clientID]: candidate }; }
+
+    if (sessionClientID) 
+    { return { [CLIENT_TC.clientID]: sessionClientID }; }
+
+    return { errorStatus: 400, message: "Client ID is required." };
+}
+
+/* EXAMPLE USE on the FRONTEND
+fetch('/client/getProfile', {
+    method: 'POST',
+    headers: {
+        'Content-Type': 'application/json',
+        'user-session-token': ${token}
+    },
+    body: JSON.stringify({
+        clientID: 1
+    })
+});
+*/
+app.post("/client/getProfile", authenticateToken, async (request, response) => {
+    const rawClientID = request.body?.[CLIENT_TC.clientID] ?? request.body?.clientID ?? null;
+    const resolved = resolveTargetClientID(request, rawClientID);
+
+    if (resolved.errorStatus) 
+    { return response.status(resolved.errorStatus).json({ success: false, message: resolved.message }); }
+
+    const targetClientID = resolved[CLIENT_TC.clientID] ?? resolved.clientID;
+
+    try {
+        const db = dbService.getInstance().getClientSRV();
+        const [profile, primaryAddress] = await Promise.all([
+            db.getClientProfileDetails(targetClientID),
+            db.getClientPrimaryAddress(targetClientID)
+        ]);
+
+        if (!profile) {
+            return response.status(404).json({ success: false, message: "Client not found." });
+        }
+
+        return response.status(200).json({
+            success: true,
+            data: { profile, primaryAddress }
+        });
+    } catch (err) {
+        console.error("Error in POST /client/getProfile:", err);
+        return response.status(500).json({ success: false, message: "Failed to load client profile." });
+    }
+});
+
+/* EXAMPLE USE on the FRONTEND
+fetch('/client/getSecondaryAddresses/1', {
+    method: 'POST',
+    headers: {
+        'Content-Type': 'application/json',
+        'user-session-token': ${token}
+    },
+    body: JSON.stringify({
+        clientID: 1
+    })
+});
+*/
+app.post("/client/getSecondaryAddresses/:page", authenticateToken, async (request, response) => {
+    const rawClientID = request.body?.[CLIENT_TC.clientID] ?? null;
+    const resolved = resolveTargetClientID(request, rawClientID);
+    const page = fixPage(request.params.page);
+
+    if (resolved.errorStatus) 
+    { return response.status(resolved.errorStatus).json({ success: false, message: resolved.message }); }
+
+    const targetClientID = resolved[CLIENT_TC.clientID];
+
+    try {
+        const db = dbService.getInstance().getClientSRV();
+        const secondaryAddresses = await db.getClientSecondaryAddresses(targetClientID, page);
+
+        return response.status(200).json({ success: true, page, data: Array.isArray(secondaryAddresses) ? secondaryAddresses : [] });
+    } 
+    catch (err) 
+    {
+        console.error("Error in POST /client/getSecondaryAddresses/:page:", err);
+        return response.status(500).json({ success: false, message: "Failed to load secondary addresses." });
+    }
+});
+
+/* EXAMPLE USE on the FRONTEND
+fetch('/client/updateDetails', {
+    method: 'POST',
+    headers: {
+        'Content-Type': 'application/json',
+        'user-session-token': ${token}
+    },
+    body: JSON.stringify({
+        clientID: 1,
+        section: "primaryAddress",
+        updates: { addressID: , street: , city: , state: , postalCode: },
+        currentPassword: {password}
+    })
+});
+*/
+app.post("/client/updateDetails", authenticateToken, async (request, response) => {
+    if (request.role !== ROLES.CLIENT) 
+    {
+        return response.status(400).json({ success: false, valid: false, message: "Only the client can edit own contents." });
+    }
+
+    const rawClientID = request.body?.[CLIENT_TC.clientID] ?? request.body?.clientID ?? null;
+    const resolved = resolveTargetClientID(request, rawClientID);
+    if (resolved.errorStatus) {
+        return response.status(resolved.errorStatus).json({ success: false, message: resolved.message });
+    }
+
+    const targetClientID = resolved[CLIENT_TC.clientID] ?? resolved.clientID;
+    const section = String(request.body?.section || "").trim();
+    const updates = request.body?.updates;
+
+    if (!section || !updates || typeof updates !== "object") 
+    { return response.status(400).json({ success: false, message: "Section and updates object are required." }); }
+
+    try {
+        const db = dbService.getInstance().getClientSRV();
+
+        if (section === "profile") 
+        {
+            const allowedProfile = {};
+            if (updates[CLIENT_TC.name] !== undefined) allowedProfile[CLIENT_TC.name] = updates[CLIENT_TC.name];
+            if (updates[CLIENT_TC.email] !== undefined) allowedProfile[CLIENT_TC.email] = updates[CLIENT_TC.email];
+            if (updates[CLIENT_TC.phoneNumber] !== undefined) allowedProfile[CLIENT_TC.phoneNumber] = updates[CLIENT_TC.phoneNumber];
+
+            // Handle password change separately (verify currentPassword + hash newPassword)
+            if (updates.newPassword) {
+                if (!updates.currentPassword) 
+                { return response.status(400).json({ success: false, message: "Current password is required to update password." }); }
+
+                const isCurrentValid = await db.verifyPassword(targetClientID, updates.currentPassword);
+                if (!isCurrentValid) 
+                { return response.status(400).json({ success: false, message: "Current password verification failed." }); }
+
+                allowedProfile[CLIENT_TC.passwordHash ?? CLIENT_TC.password] = updates.newPassword;
+            }
+
+            if (Object.keys(allowedProfile).length > 0) 
+            { await db.updateDetailsByUserID(allowedProfile, targetClientID); }
+
+            return response.status(200).json({ success: true, message: "Profile updated." });
+        }
+
+        if (section === "payment") 
+        {
+            const allowedCard = {};
+
+            if (updates[CLIENT_TC.cardExpiration] !== undefined) {
+                allowedCard[CLIENT_TC.cardExpiration] = updates[CLIENT_TC.cardExpiration];
+            }
+            if (updates[CLIENT_TC.cardNumber] && !/^\*+\d{0,4}$/.test(String(updates[CLIENT_TC.cardNumber]).trim())) {
+                allowedCard[CLIENT_TC.cardNumber] = updates[CLIENT_TC.cardNumber];
+            }
+            if (updates[CLIENT_TC.cardCVV] && !/^\*+$/.test(String(updates[CLIENT_TC.cardCVV]).trim())) {
+                allowedCard[CLIENT_TC.cardCVV] = updates[CLIENT_TC.cardCVV];
+            }
+
+            if (Object.keys(allowedCard).length > 0) {
+                await db.updateDetailsByUserID(allowedCard, targetClientID);
+            }
+
+            return response.status(200).json({ success: true, message: "Payment method updated." });
+        }
+
+        if (section === "primaryAddress") 
+        {
+            const allowedAddr = {
+                [ADDRESS_TC.street]: updates[ADDRESS_TC.street],
+                [ADDRESS_TC.city]: updates[ADDRESS_TC.city],
+                [ADDRESS_TC.state]: updates[ADDRESS_TC.state],
+                [ADDRESS_TC.postalCode]: updates[ADDRESS_TC.postalCode]
+            };
+
+            await db.updateAddress(allowedAddr, updates[ADDRESS_TC.addressID], targetClientID, { updatingPrimary: true, requestID: null } );
+            return response.status(200).json({ success: true, message: "Primary address updated." });
+        }
+
+        return response.status(400).json({ success: false, message: "Unknown update section." });
+    } 
+    catch (err) 
+    {
+        console.error("Error in POST /client/updateDetails:", err);
+        return response.status(500).json({ success: false, message: "Failed to update client details." });
+    }
+});
+
+/* EXAMPLE USE on the FRONTEND
+fetch('/client/verifyPassword', {
+    method: 'POST',
+    headers: {
+        'Content-Type': 'application/json',
+        'user-session-token': ${token}
+    },
+    body: JSON.stringify({
+        clientID: 1,
+        currentPassword: {password}
+    })
+});
+*/
+app.post("/client/verifyPassword", authenticateToken, async (request, response) => {
+    if (request.role !== ROLES.CLIENT) 
+    { return response.status(400).json({ success: false, valid: false, message: "Only the client can edit or verify own password." }); }
+
+    const rawClientID = request.body?.[CLIENT_TC.clientID] ?? request.body?.clientID ?? null;
+    const resolved = resolveTargetClientID(request, rawClientID);
+    if (resolved.errorStatus) 
+    { return response.status(resolved.errorStatus).json({ success: false, message: resolved.message }); }
+
+    const targetClientID = resolved[CLIENT_TC.clientID] ?? resolved.clientID;
+    const passwordInput = request.body?.currentPassword ?? request.body?.password ?? "";
+
+    if (typeof passwordInput !== "string" || passwordInput.length === 0) 
+    { return response.status(400).json({ success: false, valid: false, message: "Current password is required." }); }
+
+    try {
+        const db = dbService.getInstance().getClientSRV();
+        const isValid = await db.verifyPassword(targetClientID, passwordInput);
+
+        if (!isValid) 
+        {
+            return response.status(401).json({ success: false, valid: false, message: "Current password is incorrect." });
+        }
+
+        return response.status(200).json({ success: true, valid: true, message: "Password verified." });
+    } 
+    catch (err) 
+    {
+        console.error("Error in POST /client/verifyPassword:", err);
+        return response.status(500).json({ success: false, valid: false, message: "Failed to verify password." });
+    }
 });
 
 /* Here, on the app.js, we have to pass something like 
@@ -233,6 +473,7 @@ fetch('http://localhost:5050/update/Clients', {
 .then(res => res.json())
 .then(data => console.log(data));
 */
+/*
 app.patch('/update/Clients', authenticateToken, (request, response) => {
     console.log("app: Clients update is called");
 
@@ -247,7 +488,7 @@ app.patch('/update/Clients', authenticateToken, (request, response) => {
     { return response.status(400).json({ success: false, error: 'No update fields provided.' }); }
 
     const db = dbService.getInstance().getClientSRV();
-    const result = db.updateDetailsByUserID(updateData, serverSessionUserID);
+    const result = db.updateDetailsByUserID(updateData, serverSessionUserID, false);
 
     result.then((updatedRows) => {
         if (!updatedRows) 
@@ -275,72 +516,7 @@ app.patch('/update/Clients', authenticateToken, (request, response) => {
         return response.status(500).json({ success: false, error: 'Server error during profile update.' });
     });
 });
-
-// #region CLIENT DASHBOARD
-
-// Relevant here, client dashboard is done by url
-function resolveTargetClientID(request, rawBodyClientID = null) 
-{
-    const isContractor = request.role === ROLES.CONTRACTOR;
-    const sessionClientID = request.userNumericalID ?? null;
-
-    if (!isContractor) 
-    {
-        if (!sessionClientID) { return { errorStatus: 401, message: "Authenticated client ID is missing." }; }
-        if (sessionClientID !== rawBodyClientID) { return { errorStatus: 400, message: 'The client can only view own details.' } }
-        return { [CLIENT_TC.clientID]: sessionClientID };
-    }
-
-    const candidate = rawBodyClientID ?? request.query?.clientID ?? request.query?.[CLIENT_TC.clientID] ?? null;
-    if (candidate !== null && candidate !== undefined && String(candidate).trim() !== "") 
-    { return { [CLIENT_TC.clientID]: candidate }; }
-
-    if (sessionClientID) 
-    { return { [CLIENT_TC.clientID]: sessionClientID }; }
-
-    return { errorStatus: 400, message: "Client ID is required." };
-}
-
-/* EXAMPLE USE on the FRONTEND
-fetch('/client/profile', {
-    method: 'POST',
-    headers: { 
-        'Content-Type': 'application/json',
-        'user-session-token': ${token}
-    },
-    body: JSON.stringify({
-        clientID: 1
-    })
-});
 */
-app.post("/client/profile", authenticateToken, async (request, response) => {
-    const rawClientID = request.body?.[CLIENT_TC.clientID] ?? request.body?.clientID ?? null;
-    const resolved = resolveTargetClientID(request, rawClientID);
-    
-    if (resolved.errorStatus) 
-    { return response.status(resolved.errorStatus).json({ success: false, message: resolved.message }); }
-
-    try {
-        const db = dbService.getInstance().getClientSRV();
-        const [profile, primaryAddress] = await Promise.all([
-            db.getClientProfileDetails(resolved.clientID),
-            db.getClientPrimaryAddress(resolved.clientID)
-        ]);
-
-        if (!profile) 
-        { return response.status(404).json({ success: false, message: "Client not found." }); }
-
-        return response.status(200).json({
-            success: true,
-            data: { profile, primaryAddress }
-        });
-    } 
-    catch (err) 
-    {
-        console.error("Error in POST /client/profile:", err);
-        return response.status(500).json({ success: false, message: "Failed to load client profile." });
-    }
-});
 
 // #endregion
 
@@ -811,8 +987,6 @@ app.patch('/update/RoomArea/product', authenticateToken, async (request, respons
 });
 
 // #endregion FLOORING PRODUCTS
-
-// #endregion USERS TABLE
 
 // set up the web server listener
 dotenv.config();

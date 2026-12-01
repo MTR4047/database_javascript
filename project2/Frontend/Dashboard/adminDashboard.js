@@ -21,7 +21,8 @@ async function checkExistingSession()
         window.location.href = `./clientDashboard.html`;   
     }
 
-    const dashboardLink = `./${getDashboardUrl(role)}`;
+    const dashboardLink = role === ROLES.CONTRACTOR ? undefined: `./${getDashboardUrl(role)}`;
+
     setupHeaderUI(user, '../index.html', dashboardLink);
 }
 

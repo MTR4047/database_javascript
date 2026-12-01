@@ -68,7 +68,8 @@ export default class ClientService
             (val) => this.#transformName(val, ClientService.CLIENT_SRV_STR_LIMITS.lastName) 
         ], 
         
-        [ClientService.CLIENT_SRV_TC.passwordHash, (val) => this.#transformPassword(val, true) ], 
+        [ClientService.CLIENT_SRV_TC.passwordHash, (val) => this.#transformPassword(val, true) ],
+        ["password", (val) => this.#transformPassword(val, true)],  
         
         [ClientService.CLIENT_SRV_TC.phoneNumber, 
             (val) => this.#transformPhoneNumber(val, ClientService.CLIENT_SRV_STR_LIMITS.phoneNumber) 
@@ -279,7 +280,7 @@ export default class ClientService
         }
     }
 
-    async updateDetailsByUserID(data = {}, originalUserID) 
+    async updateDetailsByUserID(data = {}, userAuthID, numericalIDAuth = true) 
     {
         try {
             const CLIENT_TN = ClientService.CLIENT_SRV_TN; const CLIENT_TC = ClientService.CLIENT_SRV_TC;
@@ -303,9 +304,10 @@ export default class ClientService
             // If no fields passed validation, abort query execution
             if (setClauses.length === 0) return false;
 
-            queryParams.push(originalUserID); // The very last ? refers to the username ID
-            const query = `UPDATE ${CLIENT_TN} SET ${setClauses.join(', ')} WHERE ${CLIENT_TC.username} = ?;`;
-            const queryResults = this.runQuery(query, queryParams);
+            queryParams.push(userAuthID); // The very last ? refers to the username ID
+            const authCol = numericalIDAuth === true ? CLIENT_TC.clientID: CLIENT_TC.username;
+            const query = `UPDATE ${CLIENT_TN} SET ${setClauses.join(', ')} WHERE ${authCol} = ?;`;
+            const queryResults = await this.runQuery(query, queryParams);
 
             /* const response = await new Promise((resolve, reject) => {
                 this.#connection.query(query, queryParams, (err, result) => {
@@ -332,7 +334,7 @@ export default class ClientService
 
         // Explicitly omit 
         const sql = `
-            SELECT c.${CLIENT_TC.clientID}, c.${CLIENT_TC.name}, c.${CLIENT_TC.email}, c.${CLIENT_TC.phoneNumber}, c.${CLIENT_TC.cardNumber}, c.${CLIENT_TC.cardExpiration}
+            SELECT c.${CLIENT_TC.clientID}, c.${CLIENT_TC.firstName}, c.${CLIENT_TC.lastName}, c.${CLIENT_TC.email}, c.${CLIENT_TC.phoneNumber}, c.${CLIENT_TC.cardNumber}, c.${CLIENT_TC.cardExpiration}
             FROM ${CLIENT_TN} c WHERE c.${CLIENT_TC.clientID} = ? 
             LIMIT 1;
         `;
@@ -388,8 +390,7 @@ export default class ClientService
         const validPage = fixPage(page);
         const paginationStmt = DbService.returnOffsetSTMT(validPage, `a.${ADDRESS_TC.addressID}`, true);
 
-        // Secondary addresses are distinct addresses referenced by this client's requests
-        // that are not currently set as the client's primary address (c.addressID).
+        // Secondary addresses are distinct addresses referenced by this client's requests that are not currently set as the client's primary address (c.addressID).
         const sql = `
             SELECT DISTINCT a.${ADDRESS_TC.addressID}, a.${ADDRESS_TC.street}, a.${ADDRESS_TC.city}, a.${ADDRESS_TC.state}, a.${ADDRESS_TC.postalCode},
             (
@@ -405,7 +406,26 @@ export default class ClientService
             ${paginationStmt};
         `;
 
-        return this.runQuery(sql, [cleanClientID, cleanClientID]);
+        return await this.runQuery(sql, [cleanClientID, cleanClientID]);
+    }
+
+    async verifyPassword(clientID, passwordInput) 
+    {
+        const CLIENT_TC = ClientService.CLIENT_SRV_TC; const CLIENT_TN = ClientService.CLIENT_SRV_TN;
+
+        const cleanClientID = sanitizeInteger(clientID, true);
+        const transformedPassword = this.#transformPassword(passwordInput);
+
+        if (!cleanClientID) return false;
+
+        const queryResults = await this.runQuery(`SELECT ${CLIENT_TC.clientID}, ${CLIENT_TC.passwordHash} FROM ${CLIENT_TN} WHERE ${CLIENT_TC.clientID} = ? LIMIT 1;`,
+            [cleanClientID]
+        );
+        
+        if (!queryResults || queryResults.length === 0) return false; const user = queryResults[0];
+        if (!verifyPasswordPBKDF2(transformedPassword, user[CLIENT_TC.passwordHash])) { return false; }
+
+        return true;
     }
 
     // #endregion

@@ -1,11 +1,10 @@
 import { ADDRESS_TC, CLIENT_TC, tableLimit } from "../../Public/constants.js";
 import { fetchActiveRole, getDashboardUrl, SSID_USER_TOKEN, SSID_USER_ID } from "../../Public/sessionMGMT.js";
-import { setupHeaderUI, updatePaginationUI, formatHeaderLabel, createCellContent } from "../Stylesheets/generalUIElements.js";
+import { setupHeaderUI, updatePaginationUI, formatHeaderLabel, createCellContent, setBanner, syncFilterDirtyState, setRefreshHighlighted } from "../Stylesheets/generalUIElements.js";
 
 // #region INITIALIZATION
 const HIDDEN_KEYS = new Set([ADDRESS_TC.addressID]);
 const ALIAS_MAP = { ...ADDRESS_TC_ALIAS, ...FLOORING_REQUEST_TC_ALIAS, ...QUOTE_TC_ALIAS };
-const REFRESH_HIGHLIGHT_CLASS = "btn-highlight";
 
 const state = {
     addressID: getAddressIdFromUrl(),
@@ -13,13 +12,6 @@ const state = {
     hasNextPage: false,
     renderedRows: [] // { tr, row }
 };
-
-function setBanner(message = "") {
-    const banner = document.getElementById("status-banner");
-    if (!banner) return;
-    banner.textContent = message;
-    banner.hidden = !message;
-}
 
 function getAddressIdFromUrl() {
     const params = new URLSearchParams(window.location.search);
@@ -37,23 +29,6 @@ async function checkExistingSession() {
 
 // # UI & Filtering
 
-function getCheckedStatuses() {
-    return Array.from(document.querySelectorAll('#status-checklist input[type="checkbox"]:checked'))
-        .map((cb) => cb.value);
-}
-
-function setRefreshHighlighted(highlighted) {
-    document.getElementById("refresh-requests-btn")
-        ?.classList.toggle(REFRESH_HIGHLIGHT_CLASS, Boolean(highlighted));
-}
-
-function syncFilterDirtyState() {
-    const currentChecked = getCheckedStatuses();
-    const isDirty =
-        currentChecked.length !== state.appliedStatuses.length ||
-        currentChecked.some((val, idx) => val !== state.appliedStatuses[idx]);
-    setRefreshHighlighted(isDirty);
-}
 
 function bindEvents() 
 {

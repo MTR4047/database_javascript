@@ -23,7 +23,7 @@
     <hr class="header-divider"></hr>
 
     <main id="client-dashboard-main" class="page-container">
-        <div id="dashboard-banner" class="status-banner" role="alert" hidden></div>
+        <div id="status-banner" class="status-banner" role="alert" hidden></div>
 
         <!-- SECTION 1: CLIENT PROFILE (Details + Payment Card + Primary & Secondary Addresses) -->
         <section id="client-profile-section" class="card">
@@ -172,11 +172,36 @@
         <section id="flooring-projects-portal" class="card">
             <div class="section-header">
                 <h2>Flooring Projects Portal</h2>
-                <button type="button" id="refresh-projects-btn" class="btn-secondary">Refresh</button>
+                <button type="button" id="refresh-requests-btn" class="btn-secondary">Refresh</button>
             </div>
+
+            <div class="filters-row">
+                <div class="filter-item">
+                    <span class="detail-label">Project Statuses</span>
+                    <div id="status-checklist" class="checklist-options">
+                        <label><input type="checkbox" value="Pending Review"> Pending Review</label>
+                        <label><input type="checkbox" value="Quote Ready"> Quote Ready</label>
+                        <label><input type="checkbox" value="Under Negotiation"> Under Negotiation</label>
+                        <label><input type="checkbox" value="Quote Rejected"> Quote Rejected</label>
+                        <label><input type="checkbox" value="In Order [Scheduled]"> In Order [Scheduled]</label>
+                        <label><input type="checkbox" value="In Order [In Progress]"> In Order [In Progress]</label>
+                        <label><input type="checkbox" value="In Order [Completed]"> In Order [Completed]</label>
+                        <label><input type="checkbox" value="In Order [Canceled]"> In Order [Canceled]</label>
+                        <label><input type="checkbox" value="Billed"> Billed</label>
+                        <label><input type="checkbox" value="Billed [Superseded]"> Billed [Superseded]</label>
+                        <label><input type="checkbox" value="Completed"> Completed</label>
+                    </div>
+                </div>
+
+                <div class="filter-actions">
+                    <button type="button" id="clear-filters-btn" class="btn-secondary">Clear Filters</button>
+                </div>
+            </div>
+
             <div id="projects-portal-container" class="table-wrapper">
                 <p>Loading flooring projects...</p>
             </div>
+
             <nav id="projects-portal-pagination" class="pagination-bar" aria-label="Flooring projects pagination">
                 <button type="button" class="btn-secondary btn-prev" disabled>Previous</button>
                 <span class="page-indicator">Page 1</span>

@@ -95,3 +95,41 @@ export const idElementAlloc = new Map([
     [FLOORING_PRODUCT_TC.productID, createFlooringProductLink],
     ['flooringProductID', createFlooringProductLink]
 ]);
+
+// #region BANNER & FLOORING REQ
+
+export function setBanner(message = "") {
+    const banner = document.getElementById("status-banner");
+    if (!banner) return;
+    banner.textContent = message;
+    banner.hidden = !message;
+}
+
+export const DEFAULT_REFRESH_HIGHLIGHT_CLASS = "btn-highlight";
+
+export function getCheckedStatuses(checklistSelector = '#status-checklist input[type="checkbox"]:checked') {
+    return Array.from(document.querySelectorAll(checklistSelector)).map((cb) => cb.value);
+}
+
+export function setRefreshHighlighted(highlighted, buttonId = "refresh-requests-btn", highlightClass = DEFAULT_REFRESH_HIGHLIGHT_CLASS)
+{
+    document.getElementById(buttonId)?.classList.toggle(highlightClass, Boolean(highlighted));
+}
+
+export function syncFilterDirtyState(appliedStatuses = [],
+    {
+        checklistSelector = '#status-checklist input[type="checkbox"]:checked',
+        buttonId = "refresh-requests-btn",
+        highlightClass = DEFAULT_REFRESH_HIGHLIGHT_CLASS
+    } = {}
+) 
+{
+    const currentChecked = getCheckedStatuses(checklistSelector);
+    const baseline = Array.isArray(appliedStatuses) ? appliedStatuses : [];
+    const isDirty = currentChecked.length !== baseline.length || currentChecked.some((val, idx) => val !== baseline[idx]);
+
+    setRefreshHighlighted(isDirty, buttonId, highlightClass);
+    return { isDirty, currentChecked };
+}
+
+// #endregion
