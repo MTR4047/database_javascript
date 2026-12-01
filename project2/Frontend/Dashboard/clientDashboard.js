@@ -1,10 +1,12 @@
-import { ADDRESS_TC, CLIENT_TC } from "../../Public/constants.js";
+import { ADDRESS_TC, CLIENT_TC, tableLimit } from "../../Public/constants.js";
 import { getDashboardUrl, SSID_USER_TOKEN, SSID_USER_ID, fetchActiveRole, ROLES } from "../../Public/sessionMGMT.js";
-import { setBanner, setupHeaderUI, updatePaginationUI } from "../Stylesheets/generalUIElements.js";
+import { setBanner, setRefreshHighlighted, setupHeaderUI, updatePaginationUI } from "../Stylesheets/generalUIElements.js";
 
 const MASKED_CARD_RE = /^\*+\d{4}$/;
 const MASKED_CVV_RE = /^\*+$/;
 const SECONDARY_ADDR_PAGE_SIZE = 10;
+const PORTAL_PAGE_SIZE = tableLimit;
+const PORTAL_HIDDEN_KEYS = new Set([ADDRESS_TC.addressID, CLIENT_TC.clientID]);
 
 const state = {
     targetClientID: null,
@@ -13,7 +15,10 @@ const state = {
     loadedProfile: null,
     loadedPrimaryAddress: null,
     secondaryPage: 1,
-    hasNextSecondaryPage: false
+    hasNextSecondaryPage: false,
+    portalPage: 1,
+    hasNextPortalPage: false,
+    appliedPortalStatuses: []
 };
 
 // #region BANNER & HEADER SETUP
@@ -213,6 +218,152 @@ function renderSecondaryAddresses(rows = [])
     }
 
     container.appendChild(list);
+}
+
+// #endregion
+
+// #region FLOORING REQUESTS PORTAL (similar to AddressView.html)
+function buildLatestProjectElement(latestProjID) 
+{
+    if (latestProjID == null || String(latestProjID).trim() === "") {
+        return document.createTextNode("No associated flooring project");
+    }
+    const link = document.createElement("a");
+    link.href = `../Flooring/flooringProjectDetails.html?flooringProjectID=${encodeURIComponent(latestProjID)}`;
+    link.textContent = `Latest Project (#${latestProjID})`;
+    return link;
+}
+
+function createPortalActionsCell(row) 
+{
+    const wrapper = document.createElement("div");
+    wrapper.className = "row-actions";
+
+    const projID = row.projectID ?? row.requestID ?? null;
+    const addrID = row[ADDRESS_TC.serviceAddressID] ?? row[ADDRESS_TC.addressID] ?? row.serviceAddressID ?? row.addressID ?? null;
+
+    if (projID != null && String(projID).trim() !== "") {
+        const projLink = document.createElement("a");
+        projLink.href = `../Flooring/FlooringRequestProject.html?flooringProjectID=${encodeURIComponent(projID)}`;
+        projLink.textContent = "[View Project Details]";
+        projLink.className = "action-link";
+        wrapper.appendChild(projLink);
+    }
+
+    if (addrID != null && String(addrID).trim() !== "") {
+        if (wrapper.childNodes.length > 0) {
+            wrapper.appendChild(document.createTextNode(" "));
+        }
+
+        const addrLink = document.createElement("a");
+        addrLink.href = `./AddressView.html?${encodeURIComponent(ADDRESS_TC.addressID)}=${encodeURIComponent(addrID)}`;
+        addrLink.textContent = "[View Address Details]";
+        addrLink.className = "action-link";
+        wrapper.appendChild(addrLink);
+    }
+
+    if (!wrapper.childNodes.length) {
+        wrapper.textContent = "—";
+    }
+
+    return wrapper;
+}
+
+function renderProjectsPortalTable(rows = []) 
+{
+    const container = document.getElementById("projects-portal-container");
+    if (!container) return;
+
+    container.innerHTML = "";
+    if (!rows.length) 
+    {
+        container.textContent = "No flooring projects found matching the selected filters.";
+        return;
+    }
+
+    const columns = Object.keys(rows[0]).filter((col) => !PORTAL_HIDDEN_KEYS.has(col));
+    const table = document.createElement("table");
+    table.className = "data-table";
+
+    const thead = document.createElement("thead");
+    const trHead = document.createElement("tr");
+
+    for (const col of columns) 
+    {
+        const th = document.createElement("th");
+        th.textContent = formatHeaderLabel(col);
+        trHead.appendChild(th);
+    }
+
+    const thActions = document.createElement("th");
+    thActions.textContent = "Actions";
+    trHead.appendChild(thActions);
+    thead.appendChild(trHead);
+    table.appendChild(thead);
+
+    const tbody = document.createElement("tbody");
+    for (const row of rows) 
+    {
+        const tr = document.createElement("tr");
+        for (const col of columns) 
+        {
+            const td = document.createElement("td");
+            td.appendChild(createCellContent(col, row[col]));
+            tr.appendChild(td);
+        }
+
+        const tdActions = document.createElement("td");
+        tdActions.appendChild(createPortalActionsCell(row));
+        tr.appendChild(tdActions);
+        tbody.appendChild(tr);
+    }
+
+    table.appendChild(tbody);
+    container.appendChild(table);
+}
+
+async function loadProjectsPortal(page = 1, statuses = state.appliedPortalStatuses) 
+{
+    const token = sessionStorage.getItem(SSID_USER_TOKEN);
+    const targetPage = Math.max(1, Number(page) || 1);
+
+    let res;
+    try {
+        res = await fetch(`http://localhost:5050/search/AddressFlooringRequests/${targetPage}`, {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/json",
+                [SSID_USER_TOKEN]: token,
+                "html-origin": "clientDashboard.html"
+            },
+            body: JSON.stringify({
+                [CLIENT_TC.clientID]: state.targetClientID,
+                [ADDRESS_TC.addressID]: null,
+                omitServiceAddress: false,
+                omitPrimaryColumn: true,
+                omitProjectID: false,
+                statuses
+            })
+        });
+    } 
+    catch (err) 
+    { setBanner(`Error loading flooring projects: ${err.message}`); return; }
+
+    const resJSON = await res.json().catch(() => ({}));
+    if (!res.ok || resJSON.success === false) {
+        setBanner(resJSON.message || `Failed to load flooring projects (${res.status}).`);
+        return;
+    }
+
+    const items = Array.isArray(resJSON.data) ? resJSON.data : [];
+    state.portalPage = targetPage;
+    state.appliedPortalStatuses = [...statuses];
+    state.hasNextPortalPage = items.length > PORTAL_PAGE_SIZE;
+    const pageRows = state.hasNextPortalPage ? items.slice(0, PORTAL_PAGE_SIZE) : items;
+
+    setRefreshHighlighted(false, `refresh-requests-btn`, `btn-secondary`);
+    renderProjectsPortalTable(pageRows);
+    updatePaginationUI("#projects-portal-pagination", state.portalPage, state.hasNextPortalPage);
 }
 
 // #endregion
@@ -466,6 +617,40 @@ function bindProfileAndCardEvents()
         await loadSecondaryAddresses(state.secondaryPage + 1);
     });
 }
+
+function bindProjectsPortalEvents() {
+    document.getElementById("status-checklist")?.addEventListener("change", () => {
+        syncFilterDirtyState(state.appliedPortalStatuses);
+    });
+
+    document.getElementById("clear-filters-btn")?.addEventListener("click", () => {
+        document.querySelectorAll('#status-checklist input[type="checkbox"]').forEach((cb) => {
+            cb.checked = false;
+        });
+        syncFilterDirtyState(state.appliedPortalStatuses);
+    });
+
+    document.getElementById("refresh-requests-btn")?.addEventListener("click", async () => {
+        setBanner();
+        const nextStatuses = getCheckedStatuses();
+        const filtersChanged =
+            nextStatuses.length !== state.appliedPortalStatuses.length ||
+            nextStatuses.some((val, idx) => val !== state.appliedPortalStatuses[idx]);
+        await loadProjectsPortal(filtersChanged ? 1 : state.portalPage, nextStatuses);
+    });
+
+    document.querySelector("#projects-portal-pagination .btn-prev")?.addEventListener("click", async () => {
+        if (state.portalPage <= 1) return;
+        setBanner();
+        await loadProjectsPortal(state.portalPage - 1, state.appliedPortalStatuses);
+    });
+
+    document.querySelector("#projects-portal-pagination .btn-next")?.addEventListener("click", async () => {
+        if (!state.hasNextPortalPage) return;
+        setBanner();
+        await loadProjectsPortal(state.portalPage + 1, state.appliedPortalStatuses);
+    });
+}
 // #endregion
 
 window.addEventListener("DOMContentLoaded", async () => {
@@ -476,9 +661,12 @@ window.addEventListener("DOMContentLoaded", async () => {
     {
         await initHeader();
         bindProfileAndCardEvents();
+        bindProjectsPortalEvents();
+        
         await Promise.all([
             loadClientProfileSection(),
-            loadSecondaryAddresses(1)
+            loadSecondaryAddresses(1),
+            loadProjectsPortal(1, [])
         ]);
     } 
     catch (err) 

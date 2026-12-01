@@ -674,6 +674,7 @@ export default class ClientService
         }
         catch (error) { console.log(error); return false; }
     }
+    
     async checkAddressIDByContents(street, city, state, postalCode)
     {
         const ADDRESS_TN = ClientService.ADDRESS_SRV_TN; const ADDRESS_TC = ClientService.ADDRESS_SRV_TC;
@@ -705,7 +706,6 @@ export default class ClientService
         const rows = await this.runQuery(sql, [cleanAddressID]);
         return rows[0] || null;
     }
-    
 
     async #isAddressSharedOrReferenced(addressID, clientID) 
     {

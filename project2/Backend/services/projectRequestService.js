@@ -163,7 +163,10 @@ export default class ProjectRequestService
         const needsClientJoin = !omitPrimaryColumn;
         const clientJoinSql = needsClientJoin ? `JOIN ${CLIENT_TN} c ON c.${CLIENT_TC.clientID} = r.${REQUEST_TC.clientID}`: "";
 
-        const paginationStmt = DbService.returnOffsetSTMT(validPage, `r.${REQUEST_TC.requestID}`, true);
+        // const paginationStmt = DbService.returnOffsetSTMT(validPage, `r.${REQUEST_TC.requestID}`, true);
+        const offset = (validPage - 1) * DbService.getDbOffset();
+        const limit = DbService.getDbLimit();
+        queryParams.push(limit, offset);
 
         const sql = `
             SELECT ${selectCols.join(",\n               ")}
@@ -174,7 +177,8 @@ export default class ProjectRequestService
             LEFT JOIN ${ORDER_TN} o ON o.${ORDER_TC.quoteID} = q.${QUOTE_TC.quoteID}
             LEFT JOIN ${BILL_TN} b ON b.${ORDER_TC.orderID} = o.${ORDER_TC.orderID}
             WHERE ${whereClauses.join(" AND ")}
-            ${paginationStmt};
+            ORDER BY r.${REQUEST_TC.serviceAddressID} ASC, r.${REQUEST_TC.requestID} DESC
+            LIMIT ? OFFSET ?;
         `;
 
         return this.runQuery(sql, queryParams);

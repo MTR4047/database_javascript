@@ -22,7 +22,6 @@ async function checkExistingSession()
     }
 
     const dashboardLink = role === ROLES.CONTRACTOR ? undefined: `./${getDashboardUrl(role)}`;
-
     setupHeaderUI(user, '../index.html', dashboardLink);
 }
 

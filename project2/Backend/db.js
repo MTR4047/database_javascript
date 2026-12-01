@@ -57,6 +57,9 @@ export class DbService
         return `ORDER BY ${sortColumn} ${direction} LIMIT ${fetchLimit} OFFSET ${offset};`;
     }
 
+    static getDbOffset()    { return this.#offset; }
+    static getDbLimit()     { return this.#limit; }
+
     constructor() {
         this.connection = connection; // Pass the shared connection down to each micro-service instance       
         
