@@ -657,6 +657,12 @@ window.addEventListener("DOMContentLoaded", async () => {
     setBanner();
     state.targetClientID = getClientIdFromUrl();
 
+    // Empty link to flooring products, IF a project ID is not provided in the URL, checkExistingSession() would handle if a new flooring project is to be added
+    const newReqLink = document.getElementById("new-flooring-request-link");
+    if (newReqLink && state.targetClientID) {
+        newReqLink.href = `../Flooring/flooringProducts.html`;
+    }
+
     try 
     {
         await initHeader();
