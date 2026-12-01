@@ -5,6 +5,196 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <link rel="stylesheet" href="../Stylesheets/stylesheets.css">
     <title>Client Dashboard</title>
+    <style>
+        .page-container {
+            max-width: 82.5%;
+            margin: 1.5rem auto;
+            padding: 0 1rem 2.5rem;
+            display: flex;
+            flex-direction: column;
+            gap: 1.5rem;
+        }
+
+        .card {
+            padding: 1.5rem;
+            border-radius: 8px;
+            background: #fff;
+            box-sizing: border-box;
+        }
+
+        .profile-block {
+            margin-bottom: 1.25rem;
+        }
+
+        .profile-block h3 {
+            margin-top: 0;
+            margin-bottom: 0.9rem;
+        }
+
+        .sub-card {
+            border: 1px solid #ddd;
+            border-radius: 6px;
+            padding: 1rem 1.15rem;
+            margin-top: 0.65rem;
+            margin-bottom: 0.65rem;
+            background: #fafafa;
+        }
+
+        .sub-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 0.5rem;
+            margin-bottom: 0.75rem;
+        }
+
+        .sub-header h4 {
+            margin: 0;
+        }
+
+        .form-row {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 0.35rem;
+            margin-bottom: 0.25rem;
+        }
+
+        .form-group {
+            flex-direction: column;
+            gap: 0.35rem;
+            margin-bottom: 0.65rem;
+        }
+
+        .section-divider {
+            margin: 1.5rem 0;
+            border: 0;
+            border-top: 1px solid #e2e2e2;
+        }
+
+        .section-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 0.75rem;
+            margin-bottom: 1rem;
+        }
+
+        .section-header h2 {
+            margin: 0;
+        }
+
+        .section-actions {
+            display: flex;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 0.6rem;
+        }
+
+        a.btn-primary,
+        a.btn-secondary {
+            display: inline-flex;
+            align-items: center;
+            text-decoration: none;
+            padding: 0.45rem 0.85rem;
+            border-radius: 4px;
+            font-size: 0.9rem;
+            line-height: 1.2;
+        }
+
+        .filters-row {
+            display: flex;
+            flex-direction: column;
+            gap: 0.75rem;
+            padding: 0.9rem 1rem;
+            margin-bottom: 1.1rem;
+            border: 1px solid #e0e0e0;
+            border-radius: 6px;
+            background: #f9fafb;
+        }
+
+        .filter-item {
+            display: flex;
+            flex-direction: column;
+            gap: 0.5rem;
+        }
+
+        .detail-label {
+            font-weight: 600;
+            font-size: 0.9rem;
+        }
+
+        .checklist-options {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(195px, 1fr));
+            gap: 0.45rem 0.9rem;
+        }
+
+        .checklist-options label {
+            display: inline-flex;
+            align-items: center;
+            gap: 0.4rem;
+            font-size: 0.88rem;
+            cursor: pointer;
+        }
+
+        .filter-actions,
+        .actions {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 0.6rem;
+            margin-top: 0.5rem;
+        }
+
+        .table-wrapper {
+            width: 100%;
+            overflow-x: auto;
+            margin: 0.75rem 0;
+        }
+
+        .secondary-address-list {
+            list-style: none;
+            padding: 0;
+            margin: 0;
+            display: flex;
+            flex-direction: column;
+            gap: 0.55rem;
+        }
+
+        .secondary-address-item {
+            padding: 0.55rem 0.75rem;
+            border-bottom: 1px solid #eee;
+            line-height: 1.4;
+        }
+
+        .secondary-address-item:last-child {
+            border-bottom: none;
+        }
+
+        .pagination-bar {
+            display: flex;
+            align-items: center;
+            gap: 0.75rem;
+            margin-top: 0.9rem;
+        }
+
+        .page-indicator {
+            font-size: 0.9rem;
+            font-weight: 500;
+            min-width: 4.5rem;
+            text-align: center;
+        }
+
+        .status-text {
+            margin: 0.5rem 0 0;
+            font-size: 0.9rem;
+        }
+
+        .error-message {
+            color: #b91c1c;
+        }
+    </style>
 </head>
 <body>
     <header id="app-header" class="site-header">
@@ -173,7 +363,7 @@
             <div class="section-header">
                 <h2>Flooring Projects Portal</h2>
                 <div class="section-actions">
-                    <a href="../Flooring/flooringProducts.html" id="new-flooring-request-link" class="btn-primary">New Flooring Request</a>
+                    <button type="button" a href="../Flooring/flooringProducts.html" id="new-flooring-request-link" class="btn-primary">New Flooring Request</a>
                     <button type="button" id="refresh-requests-btn" class="btn-secondary">Refresh</button>
                 </div>
             </div>
