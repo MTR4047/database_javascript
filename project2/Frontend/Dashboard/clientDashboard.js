@@ -98,24 +98,6 @@ function unlockPasswordBox(oldPassword)
     { legend.textContent = "Password (Unlocked)"; }
 }
 
-function setSelectValueWithFallback(selectEl, value) 
-{
-    if (!selectEl) return;
-    const strVal = value != null ? String(value).trim() : "";
-    if (!strVal) {
-        selectEl.value = "";
-        return;
-    }
-    const hasOption = Array.from(selectEl.options).some((opt) => opt.value === strVal);
-    if (!hasOption) {
-        const opt = document.createElement("option");
-        opt.value = strVal;
-        opt.textContent = strVal;
-        selectEl.appendChild(opt);
-    }
-    selectEl.value = strVal;
-}
-
 function renderProfileAndCard(profile = {}) {
     state.loadedProfile = profile;
 
@@ -206,7 +188,7 @@ function renderSecondaryAddresses(rows = [])
         li.className = "secondary-address-item";
 
         const addrLink = document.createElement("a");
-        addrLink.href = `./AddressView.html?${encodeURIComponent(ADDRESS_TC.addressID)}=${encodeURIComponent(addrID)}`;
+        addrLink.href = `../Dashboard/AddressView.html?${encodeURIComponent(ADDRESS_TC.addressID)}=${encodeURIComponent(addrID)}`;
         addrLink.textContent = formattedAddr;
 
         const sep = document.createTextNode(" — ");
@@ -257,7 +239,7 @@ function createPortalActionsCell(row)
         }
 
         const addrLink = document.createElement("a");
-        addrLink.href = `./AddressView.html?${encodeURIComponent(ADDRESS_TC.addressID)}=${encodeURIComponent(addrID)}`;
+        addrLink.href = `../Dashboard/AddressView.html?${encodeURIComponent(ADDRESS_TC.addressID)}=${encodeURIComponent(addrID)}`;
         addrLink.textContent = "[View Address Details]";
         addrLink.className = "action-link";
         wrapper.appendChild(addrLink);
