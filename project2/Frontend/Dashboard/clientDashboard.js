@@ -34,12 +34,13 @@ function getClientIdFromUrl()
 {
     const params = new URLSearchParams(window.location.search);
     const raw = params.get(CLIENT_TC.clientID) || params.get("clientID");
-    return raw && String(raw).trim() !== "" ? String(raw).trim() : null;
+    return raw && String(raw).trim() !== "" ? String(raw).trim(): null;
 }
 
 async function initHeader() {
     const token = sessionStorage.getItem(SSID_USER_TOKEN);
     const user = sessionStorage.getItem(SSID_USER_ID);
+    
     const role = await fetchActiveRole(token, user);
     
     const dashboardLink = role === ROLES.CLIENT ? undefined:`./${getDashboardUrl(role)}`;
@@ -527,12 +528,12 @@ function bindProfileAndCardEvents()
 
         const firstName = document.getElementById("prof-first-name")?.value.trim() || "";
         const lastName = document.getElementById("prof-last-name")?.value.trim() || "";
-        const fullName = `${firstName} ${lastName}`.trim();
         const email = document.getElementById("prof-email")?.value.trim() || "";
         const phoneNumber = document.getElementById("prof-phone")?.value.trim() || "";
 
         const updates = {
-            [CLIENT_TC.name]: fullName,
+            [CLIENT_TC.firstName]: firstName,
+            [CLIENT_TC.lastName]: lastName,
             [CLIENT_TC.email]: email,
             [CLIENT_TC.phoneNumber]: phoneNumber
         };
@@ -656,12 +657,11 @@ function bindProjectsPortalEvents() {
 
 window.addEventListener("DOMContentLoaded", async () => {
     setBanner();
-    state.targetClientID = getClientIdFromUrl();
+    state.targetClientID = getClientIdFromUrl() ?? await fetchActiveClientID(sessionStorage.getItem(SSID_USER_TOKEN), sessionStorage.getItem(SSID_USER_ID));
 
-    // Empty link to flooring products, IF a project ID is not provided in the URL, checkExistingSession() would handle if a new flooring project is to be added
-    const newReqLink = document.getElementById("new-flooring-request-link");
-    if (newReqLink && state.targetClientID) {
-        newReqLink.href = `../Flooring/flooringProducts.html`;
+    if (!state.targetClientID) {
+        setBanner("Unable to determine client account. Please sign in or provide the appropriate client ID.");
+        return;
     }
 
     try 
