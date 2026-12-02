@@ -137,8 +137,9 @@ app.post('/validateUserSession', authenticateToken, (request, response) => {
     { return response.status(401).json({ success: false, error: 'Session security violation: User identifier mismatch. Please sign in again.' }); }
 
     const role = request.role;
+    const numericalID = request.userNumericalID;
 
-    response.json({ success: true, message: "Session exists", [userID_alias]: serverSessionUserID, role: role });
+    response.json({ success: true, message: "Session exists", [userID_alias]: serverSessionUserID, role: role, [CLIENT_TC.clientID]: numericalID });
 });
 
 app.post('/update/Clients/signIn', (request, response) => {

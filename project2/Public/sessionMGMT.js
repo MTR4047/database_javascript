@@ -1,3 +1,5 @@
+import { CLIENT_TC, userID_alias } from "./constants";
+
 export const SESSION_TIMEOUT_MS = 10.5 * 60 * 1000; // 10.5 minutes max limit
 export const UPDATE_THRESHOLD_MS = 2 * 60 * 1000; // Update when necessary, 2 minute update threshold
 export const CHECK_INTERVAL_MS = 60 * 1000; // Check every 1 minute
@@ -123,6 +125,29 @@ export async function fetchActiveRole(token, user) {
     { console.error('Session validation error:', err); return null; }
 }
 
+export async function fetchActiveClientID(token, username) 
+{
+    if (!token) return null;
+
+    try 
+    {
+        const response = await fetch('http://localhost:5050/validateUserSession', {
+            method: 'POST',
+            headers: { 
+                'Content-Type': 'application/json',
+                [SSID_USER_TOKEN]: token 
+            },
+            body: JSON.stringify({ [userID_alias]: username })
+        });
+
+        if (!response.ok) return null;
+        const data = await response.json();
+        return data?.success ? (data[CLIENT_TC.clientID] ?? null) : null;
+    } 
+    catch (err) 
+    { console.error('Session role lookup error:', err); return null; }
+}
+
 // #endregion
 
 // #region User Activity
@@ -201,29 +226,6 @@ function startHeartbeat()
 // #endregion
 
 // #region Other session management
-
-export async function fetchActiveRole(token) 
-{
-    if (!token) return null;
-
-    try 
-    {
-        const response = await fetch('http://localhost:5050/validateUserSession', {
-            method: 'POST',
-            headers: { 
-                'Content-Type': 'application/json',
-                [SSID_USER_TOKEN]: token 
-            },
-            body: JSON.stringify({ [userID_alias]: user })
-        });
-
-        if (!response.ok) return null;
-        const data = await response.json();
-        return data?.success ? (data.role ?? null) : null;
-    } 
-    catch (err) 
-    { console.error('Session role lookup error:', err); return null; }
-}
 
 export async function signOutBackend(token, user) 
 {

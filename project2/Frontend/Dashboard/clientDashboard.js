@@ -1,5 +1,5 @@
 import { ADDRESS_TC, CLIENT_TC, tableLimit } from "../../Public/constants.js";
-import { getDashboardUrl, SSID_USER_TOKEN, SSID_USER_ID, fetchActiveRole, ROLES } from "../../Public/sessionMGMT.js";
+import { getDashboardUrl, SSID_USER_TOKEN, SSID_USER_ID, fetchActiveRole, ROLES, fetchActiveClientID } from "../../Public/sessionMGMT.js";
 import { setBanner, setRefreshHighlighted, setupHeaderUI, updatePaginationUI } from "../Stylesheets/generalUIElements.js";
 
 const MASKED_CARD_RE = /^\*+\d{4}$/;
@@ -372,7 +372,8 @@ async function loadProjectsPortal(page = 1, statuses = state.appliedPortalStatus
 async function loadClientProfileSection() 
 {
     const token = sessionStorage.getItem(SSID_USER_TOKEN);
-    const payload = state.targetClientID ? { [CLIENT_TC.clientID]: state.targetClientID } : {};
+    const user = sessionStorage.getItem(SSID_USER_ID);
+    const payload = state.targetClientID ? { [CLIENT_TC.clientID]: state.targetClientID } : { [CLIENT_TC.clientID]: await fetchActiveClientID(token, user) };
 
     let res;
     try {
