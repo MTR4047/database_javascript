@@ -316,9 +316,17 @@ export default class ProjectRequestService
         return room;
     }
 
-    async getAllRoomsWithRequest(requestID)
+    // Frontend here will have this array in its state
+    async getRoomsWithRequest(requestID)
     {
+        const RA = ProjectRequestService.ROOMAREA_SRV_TC; const RAT = ProjectRequestService.ROOMAREA_SRV_TN;
+        const R = ProjectRequestService.FLOORING_REQUEST_SRV_TC; const RT = ProjectRequestService.FLOORING_REQUEST_SRV_TN;
 
+        const id = sanitizeInteger(requestID, true);
+        const sql = `SELECT ra.* FROM ${RAT} RA, ${RT} R WHERE RA.${RA.requestID} = R.${R.requestID} AND R.${R.requestID} = ?;`;
+        const rooms = await this.runQuery(sql, [id]);
+
+        return rooms;
     }
 
     /** Sets the room's desired product (clearing the category) or desired category (clearing the product);

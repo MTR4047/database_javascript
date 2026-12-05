@@ -591,8 +591,8 @@ app.post('/search/AddressFlooringRequests/:page', authenticateToken, async (requ
     }
 });
 
-/* EXAMPLE USE on the FRONTEND, note how we send in the page number 
-fetch('/search/AddressFlooringRequests/1', {
+/* EXAMPLE USE on the FRONTEND
+fetch('/search/AddressID', {
     method: 'POST',
     headers: { 
         'Content-Type': 'application/json',
