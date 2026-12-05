@@ -78,12 +78,12 @@ export default class ProjectRequestService
     // Address View or Client Dashboard view
     async getAddressFlooringRequests({ addressID = null, clientID = null, page = 1, omitServiceAddress = false, omitPrimaryColumn = false, omitProjectID = false, statuses = [] } = {}) 
     {
-        const REQUEST_TC = ProjectRequestService.FLOORING_REQUEST_SRV_TC; const REQUEST_TN = ProjectRequestService.FLOORING_REQUEST_SRV_TN;
-        const ADDRESS_TC = ClientService.ADDRESS_SRV_TC; const ADDRESS_TN = ClientService.ADDRESS_SRV_TN;
-        const CLIENT_TC = ClientService.CLIENT_SRV_TC; const CLIENT_TN = ClientService.CLIENT_SRV_TN;
-        const QUOTE_TC = FinancialService.QUOTE_SRV_TC; const QUOTE_TN = FinancialService.QUOTE_SRV_TN;
-        const ORDER_TC = FinancialService.INSTALLATION_ORDER_SRV_TC; const ORDER_TN = FinancialService.INSTALLATION_ORDER_SRV_TN;
-        const BILL_TC = FinancialService.BILL_SRV_TC; const BILL_TN = FinancialService.BILL_SRV_TN;
+        const REQUEST_TC = ProjectRequestService.FLOORING_REQUEST_SRV_TC;   const REQUEST_TN = ProjectRequestService.FLOORING_REQUEST_SRV_TN;
+        const ADDRESS_TC = ClientService.ADDRESS_SRV_TC;                    const ADDRESS_TN = ClientService.ADDRESS_SRV_TN;
+        const CLIENT_TC = ClientService.CLIENT_SRV_TC;                      const CLIENT_TN = ClientService.CLIENT_SRV_TN;
+        const QUOTE_TC = FinancialService.QUOTE_SRV_TC;                     const QUOTE_TN = FinancialService.QUOTE_SRV_TN;
+        const ORDER_TC = FinancialService.INSTALLATION_ORDER_SRV_TC;        const ORDER_TN = FinancialService.INSTALLATION_ORDER_SRV_TN;
+        const BILL_TC = FinancialService.BILL_SRV_TC;                       const BILL_TN = FinancialService.BILL_SRV_TN;
 
         const cleanAddressID = addressID != null && String(addressID).trim() !== "" ? sanitizeInteger(addressID, true): null;
         const cleanClientID = clientID != null && String(clientID).trim() !== "" ? sanitizeInteger(clientID, true): null;
@@ -182,6 +182,26 @@ export default class ProjectRequestService
         `;
 
         return this.runQuery(sql, queryParams);
+    }
+
+    async getFlooringRequest(requestID)
+    {
+        const REQUEST_TC = ProjectRequestService.FLOORING_REQUEST_SRV_TC;   const REQUEST_TN = ProjectRequestService.FLOORING_REQUEST_SRV_TN;
+        /*
+        const ADDRESS_TC = ClientService.ADDRESS_SRV_TC;                    const ADDRESS_TN = ClientService.ADDRESS_SRV_TN;
+        const CLIENT_TC = ClientService.CLIENT_SRV_TC;                      const CLIENT_TN = ClientService.CLIENT_SRV_TN;
+        const QUOTE_TC = FinancialService.QUOTE_SRV_TC;                     const QUOTE_TN = FinancialService.QUOTE_SRV_TN;
+        const ORDER_TC = FinancialService.INSTALLATION_ORDER_SRV_TC;        const ORDER_TN = FinancialService.INSTALLATION_ORDER_SRV_TN;
+        const BILL_TC = FinancialService.BILL_SRV_TC;                       const BILL_TN = FinancialService.BILL_SRV_TN;
+        */
+
+        const cleanRequestID = requestID != null && String(requestID).trim() !== "" ? sanitizeInteger(requestID, true): null;
+        if (!cleanRequestID) { return []; }
+
+        const queryParams = [cleanRequestID];
+        const sql = `SELECT * FROM ${REQUEST_TN} r WHERE ${REQUEST_TC.requestID} = ?`
+
+        return this.runQuery(sql, queryParams)
     }
 
     // #endregion

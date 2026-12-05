@@ -3,9 +3,456 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Document</title>
+    <link rel="stylesheet" href="../Stylesheets/stylesheets.css">
+    <title>Flooring Project Details</title>
+    <style>
+        .page-container {
+            max-width: 1140px;
+            margin: 1.5rem auto;
+            padding: 0 1rem 2.5rem;
+            display: flex;
+            flex-direction: column;
+            gap: 1.5rem;
+        }
+
+        .section-header,
+        .subsection-header,
+        .batch-toolbar,
+        .mode-switcher,
+        .pagination-bar {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            justify-content: space-between;
+            gap: 0.75rem;
+        }
+
+        .section-header,
+        .subsection-header {
+            margin-bottom: 0.75rem;
+        }
+
+        .subsection-title-group {
+            display: flex;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 0.5rem;
+        }
+
+        .subsection-title-group h3 {
+            margin: 0;
+        }
+
+        .batch-nav {
+            display: flex;
+            align-items: center;
+            justify-content: flex-end;
+            flex-wrap: wrap;
+            gap: 0.45rem;
+            margin-left: auto;
+        }
+
+        .item-number-label {
+            font-weight: 600;
+            font-size: 0.95rem;
+            margin-right: 0.15rem;
+            white-space: nowrap;
+        }
+
+        .batch-nav select {
+            width: auto;
+            min-width: 7.5rem;
+            padding: 0.4rem 0.65rem;
+            font-size: 0.9rem;
+        }
+
+        .batch-nav button {
+            padding: 0.4rem 0.65rem;
+            font-size: 0.9rem;
+            line-height: 1;
+        }
+
+        .sub-card {
+            border: 1px solid var(--border-color, #dcdcdc);
+            border-radius: var(--radius-sm, 4px);
+            padding: 1rem;
+            margin-top: 0.75rem;
+            background: #fafafa;
+        }
+
+        .mode-switcher {
+            justify-content: flex-start;
+            margin-bottom: 0.85rem;
+        }
+
+        .mode-switcher button.active {
+            outline: 2px solid var(--accent-color, #2980b9);
+            outline-offset: 1px;
+        }
+
+        .item-selector-list {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 0.4rem;
+            margin: 0.65rem 0;
+        }
+
+        .photos-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+            gap: 0.75rem;
+            margin-top: 0.65rem;
+        }
+
+        .table-wrapper {
+            width: 100%;
+            overflow-x: auto;
+        }
+
+        .status-text {
+            margin-top: 0.5rem;
+            font-size: 0.9rem;
+        }
+
+        textarea { 
+            /* will prevent resizing horizontally */
+            resize:vertical;
+        }
+    </style>
 </head>
 <body>
-    
+    <header id="app-header" class="site-header">
+        <div class="header-brand"> <a class="brand-link">Flooring Management System</a> </div>
+
+        <div class="header-user-panel">
+            <div class="user-greeting">Hello, <span id="header-client-name">Guest</span></div>
+            <div class="user-actions">
+                <button type="button" id="dashboard-btn" class="btn-secondary">Dashboard</button>
+                <button type="button" id="sign-out-btn" class="btn-secondary">Sign Out</button>
+            </div>
+        </div>
+    </header>
+    <hr class="header-divider">
+
+    <main id="project-details-main" class="page-container">
+        <div id="status-banner" class="status-banner" role="alert" hidden></div>
+
+        <!-- NEW PROJECT CREATION FALLBACK (shown only when flooringProjectID is omitted in URL) -->
+        <section id="new-project-section" class="card" hidden>
+            <div class="section-header">
+                <h2>Create New Flooring Project Request</h2>
+            </div>
+            <div id="new-project-container">
+                <p>No project ID specified. Client project creation controls will mount here. TODO.</p>
+            </div>
+        </section>
+
+        <!-- 1. ADDRESS, ROOM BREAKDOWN & COLLAPSIBLE PHOTOS SECTION -->
+        <section id="address-room-photo-section" class="card">
+            <div class="section-header">
+                <h2>Project Address, Rooms &amp; Photos</h2>
+                <div id="project-status-badge"></div>
+            </div>
+
+            <div id="project-address-card" class="sub-card">
+                <h3>Service Address</h3>
+                <div id="address-details-body">
+                    <div class="detail-field">
+                        <label for="addr-street" class="detail-label">Street</label>
+                        <input type="text" id="addr-street" value="—">
+                    </div>
+                    <div class="detail-field">
+                        <label for="addr-city" class="detail-label">City</label>
+                        <input type="text" id="addr-city" value="—">
+                    </div>
+                    <div class="detail-field">
+                        <label for="addr-state" class="detail-label">State</label>
+                        <input type="text" id="addr-state" value="—">
+                    </div>
+                    <div class="detail-field">
+                        <label for="addr-postal-code" class="detail-label">Postal Code</label>
+                        <input type="text" id="addr-postal-code" value="—">
+                    </div>
+                    <div class="detail-field">
+                        <label for="addr-country" class="detail-label">Country</label>
+                        <input type="text" id="addr-country" value="USA" disabled>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Overall Project Details (Uncollapsible & Static) -->
+            <div id="overall-project-details" class="sub-card">
+                <h4>Overall Project Details</h4>
+                <div id="project-detail-grid" class="detail-grid">
+                    <div class="detail-item">
+                        <span class="detail-label">Request ID:</span>
+                        <span id="req-detail-id" disabled>—</span>
+                    </div>
+                    <div class="detail-item">
+                        <span class="detail-label">Client ID:</span>
+                        <span id="req-detail-client-id" disabled>—</span>
+                    </div>
+                    <div class="detail-item">
+                        <span class="detail-label">Service Address ID:</span>
+                        <span id="req-detail-address-id" disabled>—</span>
+                    </div>
+                    <div class="detail-item">
+                        <span class="detail-label">Submitted At:</span>
+                        <span id="req-detail-submitted-at" disabled>—</span>
+                    </div>
+                    <div class="detail-item">
+                        <span class="detail-label">Preferred Start Date:</span>
+                        <span id="req-detail-start-date" disabled>—</span> <!-- Disabled here means that quotes handle this edit -->
+                    </div>
+                    <div class="detail-item">
+                        <span class="detail-label">Preferred End Date:</span>
+                        <span id="req-detail-end-date" disabled>—</span> <!-- Disabled here means that quotes handle this edit -->
+                    </div>
+                    <div class="detail-item">
+                        <span class="detail-label">Proposed Budget:</span>
+                        <span id="req-detail-budget">—</span>
+                    </div>
+                    <div class="detail-item">
+                        <span class="detail-label">Status:</span>
+                        <span id="req-detail-status" disabled>—</span> <!-- Disabled here means that quotes and bills tables handle this edit -->
+                    </div>
+                    <div class="detail-item full-width">
+                        <span class="detail-label">Notes / Instructions:</span>
+                        <textarea id="req-detail-notes"></textarea>
+                    </div>
+                    <div id="rejection-reason-container" class="detail-item full-width" hidden>
+                        <span class="detail-label error-message">Rejection Reason:</span>
+                        <span id="req-detail-rejection-reason">—</span>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Rooms are NOT collapsible -->
+            <div id="rooms-breakdown-card" class="sub-card">
+                <div class="subsection-header">
+                    <h3>Rooms Breakdown</h3>
+                    <div id="rooms-summary-meta"></div>
+                </div>
+                <div id="rooms-list-container" class="table-wrapper">
+                    <p>Loading rooms...</p>
+                </div>
+                <div id="room-actions-container"></div>
+                <p id="rooms-message" class="status-text" aria-live="polite"></p>
+            </div>
+
+            <!-- Photos ARE collapsible via details/summary -->
+            <details id="photos-collapsible" class="sub-card">
+                <summary><strong>Photos</strong> <span id="photos-count-label">(0 / 5)</span></summary>
+                <div id="photos-content">
+                    <div id="photos-grid-container" class="photos-grid">
+                        <p>No photos loaded.</p>
+                    </div>
+                    <div id="photo-actions-container"></div>
+                    <p id="photos-message" class="status-text" aria-live="polite"></p>
+                </div>
+            </details>
+
+            <!-- Admin rejection panel -->
+            <div id="admin-rejection-card" class="sub-card" hidden>
+                <h3>Request Decision / Rejection</h3>
+                <div id="admin-rejection-controls"></div>
+                <p id="rejection-message" class="status-text" aria-live="polite"></p>
+            </div>
+        </section>
+
+        <!-- 2. FINANCIAL BREAKDOWN SECTION (Selectable Quotes vs. Bills + Nested Order & Negotiation) -->
+        <section id="financial-breakdown-section" class="card">
+            <div class="section-header">
+                <h2>Financial Breakdown</h2>
+            </div>
+
+            <!-- Top-level mode selector: Quotes vs. Bills -->
+            <div id="financial-mode-switcher" class="mode-switcher" role="tablist" aria-label="Financial breakdown view">
+                <button type="button" id="select-quotes-tab" class="btn-primary active" role="tab" aria-selected="true">
+                    Quotes
+                </button>
+                <button type="button" id="select-bills-tab" class="btn-secondary" role="tab" aria-selected="false">
+                    Bills
+                </button>
+            </div>
+
+            <!-- 2A. QUOTES SUBSECTION -->
+            <div id="quotes-subsection" class="sub-card" role="tabpanel" aria-labelledby="select-quotes-tab">
+                <div class="subsection-header">
+                    <div class="subsection-title-group">
+                        <h3>Quotes</h3>
+                        <div id="quote-admin-actions"></div>
+                    </div>
+
+                    <div id="quote-batch-toolbar" class="batch-nav">
+                        <span id="quote-selection-indicator" class="item-number-label">Quote #—</span>
+                        <button type="button" id="quote-prev-btn" class="btn-secondary" aria-label="Previous quote">&larr;</button>
+                        <button type="button" id="quote-refresh-btn" class="btn-secondary" >&#x21bb;</button>
+                        <button type="button" id="quote-next-btn" class="btn-secondary" aria-label="Next quote">&rarr;</button>
+                        <select id="quote-batch-select" aria-label="Select quote batch">
+                            <option value="1" selected>Batch 1</option>
+                            <option value="2">Batch 2</option>
+                            <option value="3">Batch 3</option>
+                            <option value="4">Batch 4</option>
+                        </select>
+                    </div>
+                </div>
+
+                <div id="quote-list-selector" class="item-selector-list" aria-label="Quotes in current batch"></div>
+
+                <!-- Static Uncollapsible Quote Details (Always Visible) -->
+                <div id="quote-static-details" class="sub-card">
+                    <h4>Quote Overview</h4>
+                    <div id="quote-detail-grid" class="detail-grid">
+                        <div class="detail-item">
+                            <span class="detail-label">Quote ID:</span>
+                            <span id="q-detail-id" disabled>—</span>
+                        </div>
+                        <div class="detail-item">
+                            <span class="detail-label">Request ID:</span>
+                            <span id="q-detail-request-id" disabled>—</span>
+                        </div>
+                        <div class="detail-item">
+                            <span class="detail-label">Created At:</span>
+                            <span id="q-detail-created-at" disabled>—</span>
+                        </div>
+                        <div class="detail-item">
+                            <span class="detail-label">Status:</span>
+                            <span id="q-detail-status">—</span>
+                        </div>
+                        <div class="detail-item">
+                            <span class="detail-label">Proposed Start Date:</span>
+                            <span id="q-detail-start-date">—</span>
+                        </div>
+                        <div class="detail-item">
+                            <span class="detail-label">Proposed End Date:</span>
+                            <span id="q-detail-end-date">—</span>
+                        </div>
+                        <div class="detail-item full-width">
+                            <span class="detail-label">Note / Special Instructions:</span>
+                            <textarea id="q-detail-note">—</textarea>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Collapsible Quote Line Items -->
+                <details id="quote-items-collapsible" class="sub-card" open>
+                    <summary><strong>Quote Line Items</strong></summary>
+                    <div id="quote-items-container" class="table-wrapper">
+                        <p>No quote items loaded.</p>
+                    </div>
+                </details>
+
+                <div id="quote-actions-panel"></div>
+                <p id="quotes-message" class="status-text" aria-live="polite"></p>
+
+                <!-- Associated Installation Order -->
+                <details id="installation-order-collapsible" class="sub-card" open>
+                    <summary><strong>Installation Order</strong></summary>
+                    <div id="installation-order-container">
+                        <p>No installation order for the selected quote.</p>
+                    </div>
+                    <div id="installation-order-actions"></div>
+                    <p id="order-message" class="status-text" aria-live="polite"></p>
+                </details>
+
+                <!-- Collapsible & Paginated Quote Negotiation -->
+                <details id="quote-negotiation-collapsible" class="sub-card">
+                    <summary><strong>Quote Negotiation</strong></summary>
+                    <div id="quote-negotiation-container">
+                        <div class="quote-negotiation-thread"></div>
+                        <nav class="pagination-bar quote-negotiation-pagination">
+                            <button type="button" class="btn-secondary btn-prev" disabled>Previous</button>
+                            <span class="page-indicator">Page 1</span>
+                            <button type="button" class="btn-secondary btn-next" disabled>Next</button>
+                        </nav>
+                        <div class="quote-negotiation-composer"></div>
+                        <p class="status-text quote-negotiation-message" aria-live="polite"></p>
+                    </div>
+                </details>
+            </div>
+
+            <!-- 2B. BILLS SUBSECTION -->
+            <div id="bills-subsection" class="sub-card" role="tabpanel" hidden>
+                <div class="subsection-header">
+                    <div class="subsection-title-group">
+                        <h3>Bills</h3>
+                        <div id="bill-admin-actions"></div>
+                    </div>
+
+                    <div id="bill-batch-toolbar" class="batch-nav">
+                        <span id="bill-selection-indicator" class="item-number-label">Bill #—</span>
+                        <button type="button" id="bill-prev-btn" class="btn-secondary" >&larr;</button>
+                        <button type="button" id="bill-refresh-btn" class="btn-secondary" >&#x21bb;</button>
+                        <button type="button" id="bill-next-btn" class="btn-secondary" >&rarr;</button>
+                        <select id="bill-batch-select">
+                            <option value="1" selected>Batch 1</option>
+                            <option value="2">Batch 2</option>
+                            <option value="3">Batch 3</option>
+                            <option value="4">Batch 4</option>
+                        </select>
+                    </div>
+                </div>
+
+                <div id="bill-list-selector" class="item-selector-list" ></div>
+
+                <!-- Static Uncollapsible Bill Details (Always Visible) -->
+                <div id="bill-static-details" class="sub-card">
+                    <h4>Bill Overview</h4>
+                    <div id="bill-detail-grid" class="detail-grid">
+                        <div class="detail-item">
+                            <span class="detail-label">Bill ID:</span>
+                            <span id="b-detail-id" disabled>—</span>
+                        </div>
+                        <div class="detail-item">
+                            <span class="detail-label">Order ID:</span>
+                            <span id="b-detail-order-id" disabled>—</span>
+                        </div>
+                        <div class="detail-item">
+                            <span class="detail-label">Generated At:</span>
+                            <span id="b-detail-generated-at">—</span>
+                        </div>
+                        <div class="detail-item">
+                            <span class="detail-label">Status:</span>
+                            <span id="b-detail-status">—</span>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Collapsible Bill Line Items -->
+                <details id="bill-items-collapsible" class="sub-card" open>
+                    <summary><strong>Bill Line Items</strong></summary>
+                    <div id="bill-items-container" class="table-wrapper">
+                        <p>No bill items loaded.</p>
+                    </div>
+                    <nav id="bill-items-pagination" class="pagination-bar" aria-label="Bill items pagination">
+                        <button type="button" class="btn-secondary btn-prev" disabled>Previous</button>
+                        <span class="page-indicator">Page 1</span>
+                        <button type="button" class="btn-secondary btn-next" disabled>Next</button>
+                    </nav>
+                </details>
+
+                <div id="bill-actions-panel"></div>
+                <p id="bills-message" class="status-text" aria-live="polite"></p>
+
+                <!-- Collapsible & Paginated Bill Negotiation / Disputes -->
+                <details id="bill-negotiation-collapsible" class="sub-card">
+                    <summary><strong>Bill Negotiation / Disputes</strong></summary>
+                    <div id="bill-negotiation-container">
+                        <div class="bill-negotiation-thread"></div>
+                        <nav class="pagination-bar bill-negotiation-pagination" aria-label="Bill negotiation pagination">
+                            <button type="button" class="btn-secondary btn-prev" disabled>Previous</button>
+                            <span class="page-indicator">Page 1</span>
+                            <button type="button" class="btn-secondary btn-next" disabled>Next</button>
+                        </nav>
+                        <div class="bill-negotiation-composer"></div>
+                        <p class="status-text bill-negotiation-message" aria-live="polite"></p>
+                    </div>
+                </details>
+            </div>
+        </section>
+    </main>
+
+    <script type="module" src="./FlooringProjectDetails.js"></script>
 </body>
 </html>
