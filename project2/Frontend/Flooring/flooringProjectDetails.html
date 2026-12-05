@@ -157,23 +157,23 @@
             <div id="project-address-card" class="sub-card">
                 <h3>Service Address</h3>
                 <div id="address-details-body">
-                    <div class="detail-field">
+                    <div class="detail-field"> <!-- Editable by client only -->
                         <label for="addr-street" class="detail-label">Street</label>
                         <input type="text" id="addr-street" value="—">
                     </div>
-                    <div class="detail-field">
+                    <div class="detail-field"> <!-- Editable by client only -->
                         <label for="addr-city" class="detail-label">City</label>
                         <input type="text" id="addr-city" value="—">
                     </div>
-                    <div class="detail-field">
+                    <div class="detail-field"> <!-- Editable by client only -->
                         <label for="addr-state" class="detail-label">State</label>
                         <input type="text" id="addr-state" value="—">
                     </div>
-                    <div class="detail-field">
+                    <div class="detail-field"> <!-- Editable by client only -->
                         <label for="addr-postal-code" class="detail-label">Postal Code</label>
                         <input type="text" id="addr-postal-code" value="—">
                     </div>
-                    <div class="detail-field">
+                    <div class="detail-field"> <!-- Editable by client only -->
                         <label for="addr-country" class="detail-label">Country</label>
                         <input type="text" id="addr-country" value="USA" disabled>
                     </div>
@@ -184,45 +184,45 @@
             <div id="overall-project-details" class="sub-card">
                 <h4>Overall Project Details</h4>
                 <div id="project-detail-grid" class="detail-grid">
-                    <div class="detail-item">
+                    <div class="detail-field">
                         <span class="detail-label">Request ID:</span>
-                        <span id="req-detail-id" disabled>—</span>
+                        <span id="req-detail-id" disabled>—</span> <!-- Disabled here means we get the information and it is set directly -->
                     </div>
-                    <div class="detail-item">
+                    <div class="detail-field">
                         <span class="detail-label">Client ID:</span>
-                        <span id="req-detail-client-id" disabled>—</span>
+                        <span id="req-detail-client-id" disabled>—</span> <!-- Disabled here means we get the information and it is set directly -->
                     </div>
-                    <div class="detail-item">
+                    <div class="detail-field">
                         <span class="detail-label">Service Address ID:</span>
-                        <span id="req-detail-address-id" disabled>—</span>
+                        <span id="req-detail-address-id" disabled>—</span> <!-- Disabled here means we get the information and it is set directly -->
                     </div>
-                    <div class="detail-item">
+                    <div class="detail-field">
                         <span class="detail-label">Submitted At:</span>
-                        <span id="req-detail-submitted-at" disabled>—</span>
+                        <span id="req-detail-submitted-at" disabled>—</span> <!-- Disabled here means we get the information and it is set directly -->
                     </div>
-                    <div class="detail-item">
+                    <div class="detail-field">
                         <span class="detail-label">Preferred Start Date:</span>
                         <span id="req-detail-start-date" disabled>—</span> <!-- Disabled here means that quotes handle this edit -->
                     </div>
-                    <div class="detail-item">
+                    <div class="detail-field">
                         <span class="detail-label">Preferred End Date:</span>
                         <span id="req-detail-end-date" disabled>—</span> <!-- Disabled here means that quotes handle this edit -->
                     </div>
-                    <div class="detail-item">
+                    <div class="detail-field">
                         <span class="detail-label">Proposed Budget:</span>
-                        <span id="req-detail-budget">—</span>
+                        <span id="req-detail-budget">—</span> <!-- Editable by Client -->
                     </div>
-                    <div class="detail-item">
+                    <div class="detail-field">
                         <span class="detail-label">Status:</span>
                         <span id="req-detail-status" disabled>—</span> <!-- Disabled here means that quotes and bills tables handle this edit -->
                     </div>
-                    <div class="detail-item full-width">
+                    <div class="detail-field full-width"> 
                         <span class="detail-label">Notes / Instructions:</span>
-                        <textarea id="req-detail-notes"></textarea>
+                        <textarea id="req-detail-notes"></textarea> <!-- Editable by Client -->
                     </div>
-                    <div id="rejection-reason-container" class="detail-item full-width" hidden>
+                    <div id="rejection-reason-container" class="detail-field full-width" hidden>
                         <span class="detail-label error-message">Rejection Reason:</span>
-                        <span id="req-detail-rejection-reason">—</span>
+                        <span id="req-detail-rejection-reason">—</span> <!-- Editable by Contractor -->
                     </div>
                 </div>
             </div>
@@ -230,11 +230,62 @@
             <!-- Rooms are NOT collapsible -->
             <div id="rooms-breakdown-card" class="sub-card">
                 <div class="subsection-header">
-                    <h3>Rooms Breakdown</h3>
-                    <div id="rooms-summary-meta"></div>
+                    <div class="subsection-title-group">
+                        <h3>Rooms Breakdown</h3>
+                        <div id="rooms-summary"></div>
+                    </div>
+
+                    <div id="room-toolbar" class="batch-nav">                        
+                        <button type="button" id="room-prev-btn" class="btn-secondary">&larr;</button>
+                        <button type="button" id="room-refresh-btn" class="btn-secondary">&#x21bb;</button>
+                        <button type="button" id="room-next-btn" class="btn-secondary">&rarr;</button>
+                        <input type="search" id="room-name-search" placeholder="Search room name..." >
+                    </div>
                 </div>
                 <div id="rooms-list-container" class="table-wrapper">
-                    <p>Loading rooms...</p>
+                    <div class="detail-field"> <!-- Editable by client only -->
+                        <label for="room-name" class="detail-label">Room Name</label>
+                        <input type="text" id="room-name" value="—">
+                    </div>
+                    <div class="detail-field"> <!-- Editable by contractor only -->
+                        <label for="room-square-ft" class="detail-label">Room Square Footage: </label>
+                        <input type="text" id="room-square-ft" value="—">
+                    </div>
+                    <div class="detail-field"> <!-- Editable by contractor only -->
+                        <label for="room-current-flooring-type" class="detail-label">Current Flooring Type: </label>
+                        <input type="text" id="room-current-flooring-type" value="—">
+                    </div>
+                    <div class="detail-field"> <!-- Editable by contractor only -->
+                        <label for="room-removal-required" class="detail-label">Room Removal Required: </label>
+                        <select id="room-removal-required">
+                            <option value="True">Yes</option>
+                            <option value="False" selected>No</option>
+                        </select>
+                    </div>
+                    
+                    <section id="desired-product-configuration"> <!-- Editable by client only; handles product ID and desired category, as well as pattern -->
+
+                        <div class="detail-field"> <!-- Editable by contractor only -->
+                            <label for="room-desired-product" class="detail-label">Room Desired Product: </label>
+                            <input type="text" id="room-desired-product" value="—" disabled>
+                        </div>
+
+                        <div class="detail-field"> <!-- Uneditable -->
+                            <label for="room-product-flooring-category" class="detail-label">Product Flooring Category: </label>
+                            <input type="text" id="room-product-flooring-category" disabled> <!-- To be allocated, derived from flooring product ID -->
+                        </div>
+
+                        <div class="detail-field"> <!-- Editable by client only -->
+                            <label for="room-preferred-pattern" class="detail-label">Product Preferred Pattern: </label>
+                            <select id="room-preferred-pattern"> <!-- To be populated by available patterns -->
+                                <option value="none" selected>No Preference</option>
+                                <option value="straight">Straight</option>
+                                <option value="diagonal">Diagonal</option>
+                                <option value="herringbone">Herringbone</option>
+                            </select>
+                        </div>                       
+
+                    </section>
                 </div>
                 <div id="room-actions-container"></div>
                 <p id="rooms-message" class="status-text" aria-live="polite"></p>
@@ -268,12 +319,8 @@
 
             <!-- Top-level mode selector: Quotes vs. Bills -->
             <div id="financial-mode-switcher" class="mode-switcher" role="tablist" aria-label="Financial breakdown view">
-                <button type="button" id="select-quotes-tab" class="btn-primary active" role="tab" aria-selected="true">
-                    Quotes
-                </button>
-                <button type="button" id="select-bills-tab" class="btn-secondary" role="tab" aria-selected="false">
-                    Bills
-                </button>
+                <button type="button" id="select-quotes-tab" class="btn-primary active" role="tab" aria-selected="true"> Quotes </button>
+                <button type="button" id="select-bills-tab" class="btn-secondary" role="tab" aria-selected="false"> Bills </button>
             </div>
 
             <!-- 2A. QUOTES SUBSECTION -->
@@ -304,31 +351,31 @@
                 <div id="quote-static-details" class="sub-card">
                     <h4>Quote Overview</h4>
                     <div id="quote-detail-grid" class="detail-grid">
-                        <div class="detail-item">
+                        <div class="detail-field">
                             <span class="detail-label">Quote ID:</span>
                             <span id="q-detail-id" disabled>—</span>
                         </div>
-                        <div class="detail-item">
+                        <div class="detail-field">
                             <span class="detail-label">Request ID:</span>
                             <span id="q-detail-request-id" disabled>—</span>
                         </div>
-                        <div class="detail-item">
+                        <div class="detail-field">
                             <span class="detail-label">Created At:</span>
                             <span id="q-detail-created-at" disabled>—</span>
                         </div>
-                        <div class="detail-item">
+                        <div class="detail-field">
                             <span class="detail-label">Status:</span>
                             <span id="q-detail-status">—</span>
                         </div>
-                        <div class="detail-item">
+                        <div class="detail-field">
                             <span class="detail-label">Proposed Start Date:</span>
                             <span id="q-detail-start-date">—</span>
                         </div>
-                        <div class="detail-item">
+                        <div class="detail-field">
                             <span class="detail-label">Proposed End Date:</span>
                             <span id="q-detail-end-date">—</span>
                         </div>
-                        <div class="detail-item full-width">
+                        <div class="detail-field full-width">
                             <span class="detail-label">Note / Special Instructions:</span>
                             <textarea id="q-detail-note">—</textarea>
                         </div>
@@ -400,19 +447,19 @@
                 <div id="bill-static-details" class="sub-card">
                     <h4>Bill Overview</h4>
                     <div id="bill-detail-grid" class="detail-grid">
-                        <div class="detail-item">
+                        <div class="detail-field">
                             <span class="detail-label">Bill ID:</span>
                             <span id="b-detail-id" disabled>—</span>
                         </div>
-                        <div class="detail-item">
+                        <div class="detail-field">
                             <span class="detail-label">Order ID:</span>
                             <span id="b-detail-order-id" disabled>—</span>
                         </div>
-                        <div class="detail-item">
+                        <div class="detail-field">
                             <span class="detail-label">Generated At:</span>
                             <span id="b-detail-generated-at">—</span>
                         </div>
-                        <div class="detail-item">
+                        <div class="detail-field">
                             <span class="detail-label">Status:</span>
                             <span id="b-detail-status">—</span>
                         </div>

@@ -300,19 +300,25 @@ export default class ProjectRequestService
         const id = sanitizeInteger(requestID, true);
         if (typeof id !== 'number' || typeof roomName !== 'string' || !roomName.trim()) return null;
 
-        const rows = await this.runQuery(`
-            SELECT ra.*, r.${R.clientID}, r.${R.status} AS requestStatus,
-                   EXISTS (SELECT 1 FROM ${QT} q WHERE q.${Q.requestID} = r.${R.requestID} AND q.${Q.status} = 'accepted') AS hasAcceptedQuote
+        const sql = `SELECT ra.*, r.${R.clientID}, r.${R.status} AS requestStatus, 
+            EXISTS (SELECT 1 FROM ${QT} q WHERE q.${Q.requestID} = r.${R.requestID} AND q.${Q.status} = 'accepted') AS hasAcceptedQuote
             FROM ${RAT} ra
             JOIN ${RT} r ON r.${R.requestID} = ra.${RA.requestID}
             WHERE ra.${RA.requestID} = ? AND ra.${RA.roomName} = ?
-            LIMIT 1`, [id, roomName.trim()]);
+            LIMIT 1`
+
+        const rows = await this.runQuery(sql, [id, roomName.trim()]);
 
         if (!rows[0]) return null;
         const room = rows[0];
         room.hasAcceptedQuote = Boolean(room.hasAcceptedQuote);
         room.canChangeFlooring = !room.hasAcceptedQuote && ProjectRequestService.ROOM_EDITABLE_REQUEST_STATUSES.has(room.requestStatus);
         return room;
+    }
+
+    async getAllRoomsWithRequest(requestID)
+    {
+
     }
 
     /** Sets the room's desired product (clearing the category) or desired category (clearing the product);
