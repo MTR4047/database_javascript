@@ -1184,6 +1184,7 @@ await fetch(`http://localhost:5050/search/Bills/${batch}`, {
         requestID,
         overview: true,
         items: true,
+        payment: true,
         negotiations: false
     })
 });
@@ -1198,40 +1199,38 @@ app.post('/search/Bills/:batch', authenticateToken, async (request, response) =>
     { return response.status(400).json({ success: false, message: 'Request ID is required to search for its bills.' }); }
 
     const body = request.body ?? {};
-    const sectionFlags = 
-    {
+    const sectionFlags = {
         overview: parseBooleanFlag(body.overview ?? body.includeOverview, true),
         items: parseBooleanFlag(body.items ?? body.billItems ?? body.includeItems, true),
+        payment: parseBooleanFlag(body.payment ?? body.includePayment, true),
         negotiations: parseBooleanFlag(body.negotiations ?? body.negotiation ?? body.includeNegotiations, false)
     };
 
-    try 
-    {
+    try {
         const baseDB = dbService.getInstance();
         const financialSRV = baseDB.getFinancialSRV();
 
         if (!isContractor) 
         {
             if (!sessionClientID) { return response.status(401).json({ success: false, message: 'Authenticated client ID is missing.' }); }
-
             const hasAccess = await baseDB.getProjectRequestSRV().canClientAccessRequest(requestID, sessionClientID);
-            if (!hasAccess) { return response.status(403).json({ success: false, message: "Access denied for this flooring request's quotes." }); }
+            if (!hasAccess) { return response.status(403).json({ success: false, message: "Access denied for this flooring request's bills." }); }
         }
 
-        const bills = await financialSRV.getRequestQuoteDetails(requestID, cleanBatch, sectionFlags);
-        if (!bills || bills.length === 0) { return response.status(404).json({ success: false, message: 'Quotes are not found for this request.' }); }
+        const bills = await financialSRV.getRequestBillDetails(requestID, cleanBatch, sectionFlags);
+        if (!bills || bills.length === 0) { return response.status(404).json({ success: false, message: 'Bills are not found for this request.' }); }
 
         return response.status(200).json({ success: true, batch: cleanBatch, data: bills });
     } 
     catch (err) 
     {
-        console.error('Error in POST /search/Quote/:batch:', err);
-        return response.status(500).json({ success: false, message: 'Failed to retrieve quote details.' });
+        console.error('Error in POST /search/Bills/:batch:', err);
+        return response.status(500).json({ success: false, message: 'Failed to retrieve bill details.' });
     }
 });
 
 /* EXAMPLE USE on the FRONTEND
-await fetch(`http://localhost:5050/search/Quotes/total`, {
+await fetch(`http://localhost:5050/search/Bills/total`, {
     method: "POST",
     headers: {
         "Content-Type": "application/json",
@@ -1247,8 +1246,10 @@ app.post('/search/Bills/total', authenticateToken, async (request, response) => 
     const requestID = request.body?.[FLOORING_REQUEST_TC.requestID] ?? request.body?.requestID ?? null;
     const isContractor = request.role === ROLES.CONTRACTOR;
 
-    try
-    {
+    if (requestID === null || requestID === undefined || String(requestID).trim() === '') 
+    { return response.status(400).json({ success: false, message: 'Request ID is required to retrieve bill totals.' }); }
+
+    try {
         const baseDB = dbService.getInstance();
         const financialSRV = baseDB.getFinancialSRV();
 
@@ -1257,16 +1258,16 @@ app.post('/search/Bills/total', authenticateToken, async (request, response) => 
             if (!sessionClientID) { return response.status(401).json({ success: false, message: 'Authenticated client ID is missing.' }); }
 
             const hasAccess = await baseDB.getProjectRequestSRV().canClientAccessRequest(requestID, sessionClientID);
-            if (!hasAccess) { return response.status(403).json({ success: false, message: "Access denied for this flooring request's quote totals." }); }
+            if (!hasAccess) { return response.status(403).json({ success: false, message: "Access denied for this flooring request's bill totals." }); }
         }
 
-        const quotesTot = await financialSRV.getTotalRequestQuotes(requestID);
-        return response.status(200).json({ success: true, data: quotesTot });
-    }
+        const billsTot = await financialSRV.getTotalRequestBills(requestID);
+        return response.status(200).json({ success: true, data: billsTot });
+    } 
     catch (err) 
     {
-        console.error('Error in POST /search/Quotes/total:', err);
-        return response.status(500).json({ success: false, message: 'Failed to retrieve quote totals.' });
+        console.error('Error in POST /search/Bills/total:', err);
+        return response.status(500).json({ success: false, message: 'Failed to retrieve bill totals.' });
     }
 });
 

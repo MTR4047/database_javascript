@@ -253,9 +253,9 @@ export default class FinancialService
         if (includeItems || includeOrder || includeNegotiations) { dedupQuoteIDs = FinancialService.normalizePositiveIDs(quoteIDs); }        
 
         const [itemsMap, ordersMap, negotiationsMap] = await Promise.all([
-            includeItems ? this.getQuoteItemsByQuoteIDs(dedupQuoteIDs): Promise.resolve(new Map()),
-            includeOrder ? this.getInstallationOrdersByQuoteIDs(dedupQuoteIDs): Promise.resolve(new Map()),
-            includeNegotiations ? this.getNegotiationsByQuoteBillIDs(dedupQuoteIDs): Promise.resolve(new Map())
+            includeItems ? this.getQuoteItemsByQuoteIDs(dedupQuoteIDs, false): Promise.resolve(new Map()),
+            includeOrder ? this.getInstallationOrdersByQuoteIDs(dedupQuoteIDs, false): Promise.resolve(new Map()),
+            includeNegotiations ? this.getNegotiationsByQuoteBillIDs(dedupQuoteIDs, true, false): Promise.resolve(new Map())
         ]);
 
         /** @type {QuoteDetailsBundle[]} */
@@ -598,16 +598,11 @@ export default class FinancialService
         const includePayment = flags.payment !== false;
         const includeNegotiations = flags.negotiations === true;
 
+        // There is no request ID on the bills table, only the order ID
         const selectClause = includeOverview ? "b.*" : `b.${billIDCol}, b.${orderIDCol}`;
-
-        const billsSql = `
-            SELECT ${selectClause}
-            FROM ${BILL_TN} b
-            INNER JOIN ${ORDER_TN} io ON b.${orderIDCol} = io.${orderIDCol}
-            INNER JOIN ${QUOTE_TN} q ON io.${ORDER_TC.quoteID} = q.${QUOTE_TC.quoteID}
-            WHERE q.${QUOTE_TC.requestID} = ?
-            ORDER BY b.${BILL_TC.generatedAt} DESC, b.${billIDCol} DESC
-            LIMIT ? OFFSET ?
+        const billsSql = `SELECT ${selectClause} FROM ${BILL_TN} b
+            INNER JOIN ${ORDER_TN} io ON b.${orderIDCol} = io.${orderIDCol} INNER JOIN ${QUOTE_TN} q ON io.${ORDER_TC.quoteID} = q.${QUOTE_TC.quoteID} WHERE q.${QUOTE_TC.requestID} = ?
+            ORDER BY b.${BILL_TC.generatedAt} DESC, b.${billIDCol} DESC LIMIT ? OFFSET ?
         `;
 
         const bills = await this.runQuery(billsSql, [cleanRequestID, quoteBillBatchQuantity, offset]);
@@ -617,8 +612,8 @@ export default class FinancialService
         const dedupBillIDs = (includeItems || includePayment || includeNegotiations) ? normalizePositiveIDs(rawBillIDs): [];
 
         const [itemsMap, paymentsMap, negotiationsMap] = await Promise.all([
-            includeItems ? this.getBillItemsByBillIDs(dedupBillIDs) : Promise.resolve(new Map()),
-            includePayment ? this.getPaymentsByBillIDs(dedupBillIDs) : Promise.resolve(new Map()),
+            includeItems ? this.getBillItemsByBillIDs(dedupBillIDs): Promise.resolve(new Map()),
+            includePayment ? this.getPaymentsByBillIDs(dedupBillIDs): Promise.resolve(new Map()),
             includeNegotiations ? this.getNegotiationsByQuoteBillIDs(dedupBillIDs, false) : Promise.resolve(new Map())
         ]);
 
