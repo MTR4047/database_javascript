@@ -1,4 +1,4 @@
-import { CLIENT_TC, userID_alias } from "./constants";
+import { CLIENT_TC, userID_alias } from "./constants.js";
 
 export const SESSION_TIMEOUT_MS = 10.5 * 60 * 1000; // 10.5 minutes max limit
 export const UPDATE_THRESHOLD_MS = 2 * 60 * 1000; // Update when necessary, 2 minute update threshold

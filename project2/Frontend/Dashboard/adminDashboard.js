@@ -1,4 +1,4 @@
-import { ADDRESS_TC, BILL_TC_ALIAS, CLIENT_TC, CLIENT_TC_ALIAS, FLOORING_PRODUCT_TC_ALIAS, FLOORING_REQUEST_TC, FLOORING_REQUEST_TC_ALIAS, INSTALLATION_ORDER_TC_ALIAS, QUOTE_TC_ALIAS, tableLimit } from "../../Public/constants.js";
+import { ADDRESS_TC, ADDRESS_TC_ALIAS, BILL_TC_ALIAS, CLIENT_TC, CLIENT_TC_ALIAS, FLOORING_CATEGORY_TC_ALIAS, FLOORING_PRODUCT_TC_ALIAS, FLOORING_REQUEST_TC, FLOORING_REQUEST_TC_ALIAS, INSTALLATION_ORDER_TC_ALIAS, ORDER_MATERIAL_USAGE_TC_ALIAS, PAYMENT_TC_ALIAS, QUOTE_TC_ALIAS, tableLimit } from "../../Public/constants.js";
 import { fetchActiveRole, getDashboardUrl, removeSessionStorageContents, ROLES, signOutBackend, SSID_USER_ID, SSID_USER_TOKEN } from "../../Public/sessionMGMT.js";
 import { createCellContent, formatHeaderLabel, setupHeaderUI, updatePaginationUI } from "../Stylesheets/generalUIElements.js";
 
@@ -14,15 +14,17 @@ async function checkExistingSession()
         removeSessionStorageContents();
         await signOutBackend(token, user);
         window.location.href = `../index.html`;
-        return;
+        return false;
     }
     else if (role !== ROLES.CONTRACTOR)
     {
         window.location.href = `./clientDashboard.html`;   
+        return false;
     }
 
     const dashboardLink = role === ROLES.CONTRACTOR ? undefined: `./${getDashboardUrl(role)}`;
     setupHeaderUI(user, '../index.html', dashboardLink);
+    return true;
 }
 
 /** Dynamically renders a table into `container` from an array of row objects.
@@ -107,7 +109,7 @@ const BOARD_CONFIGS = [
 async function fetchBoardData(queryNumber, page, params = {}) 
 {
     const token = sessionStorage.getItem(SSID_USER_TOKEN);
-    const response = await fetch(`/search/Dashboard/${queryNumber}/${page}`, {
+    const response = await fetch(`http://localhost:5050/search/Dashboard/${queryNumber}/${page}`, {
         method: 'POST',
         headers: {
             'Content-Type': 'application/json',

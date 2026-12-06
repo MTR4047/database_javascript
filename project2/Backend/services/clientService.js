@@ -1,4 +1,4 @@
-import { ADDRESS_TC, ADDRESS_TN, CLIENT_TC as ADDRESS_TC, CLIENT_TN as ADDRESS_TN, limitString, nonAlphanumericRegex, nonNumericRegex, sanitizeDateValue, sanitizeString, CLIENT_TN, CLIENT_TC, sanitizeInteger, US_States, fixPage } from "../../Public/constants.js";
+import { ADDRESS_TC, ADDRESS_TN, limitString, nonAlphanumericRegex, nonNumericRegex, sanitizeDateValue, sanitizeString, CLIENT_TN, CLIENT_TC, sanitizeInteger, US_States, fixPage } from "../../Public/constants.js";
 import { ROLES as userRoles } from "../../Public/sessionMGMT.js";
 import { DbService, getTransformFn } from "../db.js";
 import crypto from 'crypto';
@@ -152,20 +152,6 @@ export default class ClientService
             // Abort if input validation failed
             if (!transformedUserID || !transformedPassword) { return false; }            
 
-            // Anna (the contractor) signs in with the credentials in .env; she has no Client row
-            const contractorEmail = process.env.CONTRACTOR?.trim().toLowerCase();
-            if (contractorEmail && transformedUserID === contractorEmail) 
-            {
-                if (transformedPassword !== process.env.CONTRACTOR_PASSWORD) { return false; }
-                return {
-                    [CLIENT_TC.clientID]: null,
-                    [CLIENT_TC.email]: contractorEmail,
-                    [CLIENT_TC.firstName]: 'Anna',
-                    [CLIENT_TC.lastName]: 'Johnson',
-                    role: userRoles.CONTRACTOR
-                };
-            }
-
             /*
             const success = await new Promise((resolve, reject) => {
                 const pwQuery = `SELECT ${CLIENT_TC.clientID}, ${CLIENT_TC.email}, ${CLIENT_TC.passwordHash}, ${CLIENT_TC.firstName}, ${CLIENT_TC.lastName} FROM ${CLIENT_TN} WHERE ${CLIENT_TC.email} LIKE ?`;
@@ -184,13 +170,17 @@ export default class ClientService
             if (!queryResults || queryResults.length === 0) return false; const user = queryResults[0];
             if (!verifyPasswordPBKDF2(transformedPassword, user[CLIENT_TC.passwordHash])) {return false;} // It's better to perform sanitization on the frontend, and hashing on the backend; though for this task, we stuck with sanitization in the backend as well
             
+            // Step 3: Anna (the contractor) is the Client row whose email matches CONTRACTOR in .env
+            const contractorEmail = process.env.CONTRACTOR?.trim().toLowerCase();
+            const role = contractorEmail && String(user[CLIENT_TC.email]).toLowerCase() === contractorEmail ? userRoles.CONTRACTOR: userRoles.CLIENT;
+
             // Return the newly created record using the custom non auto increment primary key            
             return {
                 [CLIENT_TC.clientID]: user[CLIENT_TC.clientID],
                 [CLIENT_TC.email]: user[CLIENT_TC.email],
                 [CLIENT_TC.firstName]: user[CLIENT_TC.firstName],
                 [CLIENT_TC.lastName]: user[CLIENT_TC.lastName],
-                role: userRoles.CLIENT
+                role: role
             };
         } 
         catch (error) { console.log(error); return false; }
@@ -228,9 +218,6 @@ export default class ClientService
             const invalidCC = Boolean(!transformedCardNumber || !transformedCardCVV || !transformedCardExpiry);
 
             if (invalidClnt || invalidAddr || invalidCC) { return false; }
-
-            // Anna's email is reserved for the contractor login in .env
-            if (transformedUserID === process.env.CONTRACTOR?.trim().toLowerCase()) { return false; }
 
             // 2. Start transaction
             await this.runQuery('BEGIN;'); inTransaction = true;
@@ -483,7 +470,7 @@ export default class ClientService
         return val.length > 0 ? val: undefined;
     }
     // Drop down input
-    #transformAddressState(val) 
+    #transformAddressState(val, limit) 
     {
         val = sanitizeString(val, limit);
         if (typeof val !== 'string') return undefined;
@@ -647,7 +634,7 @@ export default class ClientService
             const transformedPostalCode = getTransformFn(this.#transformersAddressMap, ADDRESS_TC.postalCode)?.(postalCode);
 
             if (!transformedStreet || !transformedCity || !transformedState || !transformedPostalCode) {return false;}
-            const queryResult = this.runQuery(`INSERT INTO ${ADDRESS_TN} (${ADDRESS_TC.street}, ${ADDRESS_TC.city}, ${ADDRESS_TC.state}, ${ADDRESS_TC.postalCode}) VALUES (?, ?, ?, ?);`, 
+            const queryResult = await this.runQuery(`INSERT INTO ${ADDRESS_TN} (${ADDRESS_TC.street}, ${ADDRESS_TC.city}, ${ADDRESS_TC.state}, ${ADDRESS_TC.postalCode}) VALUES (?, ?, ?, ?);`, 
                 [transformedStreet, transformedCity, transformedState, transformedPostalCode]
             );
             const insertID = queryResult?.insertId;
@@ -675,11 +662,30 @@ export default class ClientService
         catch (error) { console.log(error); return false; }
     }
     
+    /** Returns the addressID for this address, reusing the existing row (Address is UNIQUE on all four parts)
+     * or inserting a new one. Returns false if any part is invalid. Runs on the shared connection, so it can be
+     * part of a caller's transaction. */
+    async findOrCreateAddress(street, city, state, postalCode)
+    {
+        const ADDRESS_TC = ClientService.ADDRESS_SRV_TC;
+        const cleanStreet = getTransformFn(this.#transformersAddressMap, ADDRESS_TC.street)?.(street);
+        const cleanCity = getTransformFn(this.#transformersAddressMap, ADDRESS_TC.city)?.(city);
+        const cleanState = getTransformFn(this.#transformersAddressMap, ADDRESS_TC.state)?.(state);
+        const cleanPostalCode = getTransformFn(this.#transformersAddressMap, ADDRESS_TC.postalCode)?.(postalCode);
+        if (!cleanStreet || !cleanCity || !cleanState || !cleanPostalCode) { return false; }
+
+        const existingID = await this.checkAddressIDByContents(cleanStreet, cleanCity, cleanState, cleanPostalCode);
+        if (existingID) { return existingID; }
+
+        const inserted = await this.insertNewAddress(cleanStreet, cleanCity, cleanState, cleanPostalCode);
+        return inserted ? inserted[ADDRESS_TC.addressID] : false;
+    }
+
     async checkAddressIDByContents(street, city, state, postalCode)
     {
         const ADDRESS_TN = ClientService.ADDRESS_SRV_TN; const ADDRESS_TC = ClientService.ADDRESS_SRV_TC;
 
-        const selectExistingIDResults = this.runQuery(`SELECT ${ADDRESS_TC.addressID} FROM ${ADDRESS_TN} WHERE ${ADDRESS_TC.street} = ? AND ${ADDRESS_TC.city} = ? AND ${ADDRESS_TC.state} = ? AND ${ADDRESS_TC.postalCode} = ? LIMIT 1;`, [street, city, state, postalCode]);
+        const selectExistingIDResults = await this.runQuery(`SELECT ${ADDRESS_TC.addressID} FROM ${ADDRESS_TN} WHERE ${ADDRESS_TC.street} = ? AND ${ADDRESS_TC.city} = ? AND ${ADDRESS_TC.state} = ? AND ${ADDRESS_TC.postalCode} = ? LIMIT 1;`, [street, city, state, postalCode]);
         const existingID = selectExistingIDResults?.[0]?.[ADDRESS_TC.addressID] ?? null;
 
         if (existingID !== null) { return existingID; }   
@@ -735,7 +741,7 @@ export default class ClientService
         // Check primary address or any flooring request for this client at this address
         const sql = `SELECT 1
             FROM ${CLIENT_TN} c LEFT JOIN ${REQUEST_TN} r ON r.${REQUEST_TC.serviceAddressID} = ? AND r.${REQUEST_TC.clientID} = c.${CLIENT_TC.clientID}
-            WHERE c.${CLIENT_TC.clientID} = ? AND ( c.primaryAddressID = ? OR r.${REQUEST_TC.requestID} IS NOT NULL )
+            WHERE c.${CLIENT_TC.clientID} = ? AND ( c.${CLIENT_TC.addressID} = ? OR r.${REQUEST_TC.requestID} IS NOT NULL )
             LIMIT 1;
         `;
 

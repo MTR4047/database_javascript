@@ -389,7 +389,7 @@ async function loadSecondaryAddresses(page = 1)
 
     let res;
     try {
-        res = await fetch(`http://localhost:5050"/client/getSecondaryAddresses/${targetPage}`, {
+        res = await fetch(`http://localhost:5050/client/getSecondaryAddresses/${targetPage}`, {
             method: "POST",
             headers: {
                 "Content-Type": "application/json",

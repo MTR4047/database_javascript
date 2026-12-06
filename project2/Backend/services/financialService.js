@@ -8,6 +8,8 @@ export default class FinancialService
     #connection;
     constructor(connection) { this.#connection = connection; }
     getInstance(connection) { this.#connection = connection; return this; }
+    updateConnection(connection) { this.#connection = connection; }
+    runQuery(sql, params = []) { return DbService.runQuery(sql, params, this.#connection); }
 
     // #region QUOTE & QUOTE ITEM TABLES
     static QUOTE_SRV_TN = QUOTE_TN; 

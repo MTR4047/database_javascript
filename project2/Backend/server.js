@@ -3,6 +3,7 @@
 import express from 'express';
 import cors from 'cors';
 import crypto from 'crypto'; // Session tokensss
+import dotenv from 'dotenv';
 import fs from 'fs/promises';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -736,7 +737,7 @@ function decodeProductImage(dataUrl)
 async function saveProductImage(productID, image)
 {
     await fs.mkdir(PRODUCT_IMAGE_DIR, { recursive: true });
-    const fileName = `product-${productID}-${Date.now()}.${image.extension}`;
+    const fileName = `product-${productID}-${Date.now()}-${crypto.randomBytes(4).toString('hex')}.${image.extension}`; // random part: two uploads in the same millisecond get different names
     await fs.writeFile(path.join(PRODUCT_IMAGE_DIR, fileName), image.buffer);
     return PRODUCT_IMAGE_URL_PREFIX + fileName;
 }
@@ -988,6 +989,275 @@ app.patch('/update/RoomArea/product', authenticateToken, async (request, respons
 });
 
 // #endregion FLOORING PRODUCTS
+
+// #region FLOORING REQUESTS (FlooringProjectDetails.html)
+
+/* EXAMPLE USE on the FRONTEND: a client creates a request with its rooms. Send addressID for one of the client's
+   addresses, OR address for a new one. Each room needs desiredProductID OR desiredCategoryName (exactly one).
+fetch('http://localhost:5050/insert/FlooringRequest', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'user-session-token': token },
+    body: JSON.stringify({
+        address: { street: '12 Oak St', city: 'Detroit', state: 'MI', postalCode: '48201' },   // or addressID: 4
+        preferredStartDate: '2026-12-20', preferredEndDate: '2026-12-31', proposedBudget: 4000, notes: 'I have two dogs.',
+        rooms: [ { roomName: 'Kitchen', squareFootage: 150, removalRequired: true, desiredCategoryName: 'porcelain tile' } ]
+    })
+});
+*/
+app.post('/insert/FlooringRequest', authenticateToken, async (request, response) => {
+    if (request.role !== ROLES.CLIENT || !request.userNumericalID)
+    { return response.status(403).json({ success: false, error: 'Only clients can submit flooring requests.' }); }
+
+    try
+    {
+        const db = dbService.getInstance().getProjectRequestSRV();
+        const result = await db.createFlooringRequest(request.userNumericalID, request.body ?? {});
+        if (!result.ok) return response.status(result.status).json({ success: false, error: result.errors.join(' '), errors: result.errors });
+
+        return response.status(201).json({ success: true, data: { requestID: result.requestID } });
+    }
+    catch (err)
+    {
+        console.error('POST /insert/FlooringRequest error:', err);
+        return response.status(500).json({ success: false, error: 'Failed to submit the flooring request.' });
+    }
+});
+
+// #region ROOMS & PHOTOS (FlooringProjectDetails.html, Photo & Room Breakdown)
+
+/** Loads who owns the request and checks the viewer: Anna can view any request, a client only their own.
+ * Sends the error response itself and returns null on failure. Otherwise returns the access info plus
+ * canEdit: true only for the owning client while the request is open with no accepted quote. */
+async function loadRequestForViewer(request, response, flooringProjectID)
+{
+    const db = dbService.getInstance().getProjectRequestSRV();
+    const info = await db.getRequestAccessInfo(flooringProjectID);
+
+    const isContractor = request.role === ROLES.CONTRACTOR;
+    const isOwner = request.role === ROLES.CLIENT && info && Number(info.clientID) === Number(request.userNumericalID);
+    if (!info || (!isContractor && !isOwner))
+    { response.status(404).json({ success: false, error: 'Flooring request not found.' }); return null; }
+
+    info.canEdit = isOwner && info.roomsCanChange;
+    return info;
+}
+
+/* EXAMPLE USE on the FRONTEND
+fetch('http://localhost:5050/search/RoomArea/6', { headers: { 'user-session-token': token } });
+-> { success, data: { rooms: [...], totalSquareFootage, requestStatus, canEdit, roomsCanChange } }
+   canEdit: this viewer may change them (owning client, open request). roomsCanChange: the request is still open (anyone).
+*/
+app.get('/search/RoomArea/:flooringProjectID', authenticateToken, async (request, response) => {
+    try
+    {
+        const info = await loadRequestForViewer(request, response, request.params.flooringProjectID);
+        if (!info) return;
+
+        const rooms = await dbService.getInstance().getProjectRequestSRV().getRoomsWithRequest(info.requestID);
+        const totalSquareFootage = rooms.reduce((sum, room) => sum + Number(room.squareFootage), 0);
+        return response.json({ success: true, data: { rooms, totalSquareFootage, requestStatus: info.status, canEdit: info.canEdit, roomsCanChange: info.roomsCanChange } });
+    }
+    catch (err)
+    {
+        console.error('GET /search/RoomArea/:flooringProjectID error:', err);
+        return response.status(500).json({ success: false, error: 'Failed to load the rooms.' });
+    }
+});
+
+/* EXAMPLE USE on the FRONTEND
+fetch('http://localhost:5050/search/Photo/6', { headers: { 'user-session-token': token } });
+-> { success, data: { photos: [ { photoID, requestID, filePath } ], maxPhotos: 5, canEdit } }
+*/
+app.get('/search/Photo/:flooringProjectID', authenticateToken, async (request, response) => {
+    try
+    {
+        const info = await loadRequestForViewer(request, response, request.params.flooringProjectID);
+        if (!info) return;
+
+        const photos = await dbService.getInstance().getProjectRequestSRV().getPhotosForRequest(info.requestID);
+        return response.json({ success: true, data: { photos, maxPhotos: 5, canEdit: info.canEdit } });
+    }
+    catch (err)
+    {
+        console.error('GET /search/Photo/:flooringProjectID error:', err);
+        return response.status(500).json({ success: false, error: 'Failed to load the photos.' });
+    }
+});
+
+/** For the room and photo changes: the viewer must be the owning client, and the request must still be open with no
+ * accepted quote. Sends the error response itself and returns null on failure. */
+async function loadRequestForEditing(request, response, flooringProjectID)
+{
+    const info = await loadRequestForViewer(request, response, flooringProjectID);
+    if (!info) return null;
+
+    if (request.role !== ROLES.CLIENT)
+    { response.status(403).json({ success: false, error: 'Only the client who owns this request can change its rooms and photos.' }); return null; }
+    if (!info.canEdit)
+    { response.status(409).json({ success: false, error: 'This request already has an accepted quote or is closed, so its rooms and photos can no longer change.' }); return null; }
+
+    return info;
+}
+
+/** Sends a service result ({ok, status, errors, ...}) as the JSON response. */
+function sendServiceResult(response, result, successStatus = 200, data = undefined)
+{
+    if (!result.ok) return response.status(result.status).json({ success: false, error: result.errors.join(' '), errors: result.errors });
+    return response.status(successStatus).json({ success: true, data });
+}
+
+/* EXAMPLE USE on the FRONTEND: add a room (desiredProductID OR desiredCategoryName, exactly one)
+fetch('http://localhost:5050/insert/RoomArea', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'user-session-token': token },
+    body: JSON.stringify({ flooringProjectID: 6, room: { roomName: 'Bedroom', squareFootage: 180, desiredCategoryName: 'carpet' } })
+});
+*/
+app.post('/insert/RoomArea', authenticateToken, async (request, response) => {
+    const { flooringProjectID, room = {} } = request.body ?? {};
+    try
+    {
+        const info = await loadRequestForEditing(request, response, flooringProjectID);
+        if (!info) return;
+
+        const result = await dbService.getInstance().getProjectRequestSRV().addRoom(info.requestID, room);
+        return sendServiceResult(response, result, 201, result.room);
+    }
+    catch (err)
+    {
+        console.error('POST /insert/RoomArea error:', err);
+        return response.status(500).json({ success: false, error: 'Failed to add the room.' });
+    }
+});
+
+/* EXAMPLE USE on the FRONTEND: change a room; send only the fields that changed (roomName in changes renames it)
+fetch('http://localhost:5050/update/RoomArea', {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json', 'user-session-token': token },
+    body: JSON.stringify({ flooringProjectID: 6, roomName: 'Kitchen', changes: { squareFootage: 160, removalRequired: false } })
+});
+*/
+app.patch('/update/RoomArea', authenticateToken, async (request, response) => {
+    const { flooringProjectID, roomName, changes = {} } = request.body ?? {};
+    try
+    {
+        const info = await loadRequestForEditing(request, response, flooringProjectID);
+        if (!info) return;
+
+        const result = await dbService.getInstance().getProjectRequestSRV().updateRoom(info.requestID, roomName, changes);
+        return sendServiceResult(response, result, 200, result.room);
+    }
+    catch (err)
+    {
+        console.error('PATCH /update/RoomArea error:', err);
+        return response.status(500).json({ success: false, error: 'Failed to update the room.' });
+    }
+});
+
+/* EXAMPLE USE on the FRONTEND (encode the room name, it can contain spaces)
+fetch(`http://localhost:5050/delete/RoomArea/6/${encodeURIComponent('Living Room')}`, { method: 'DELETE', headers: { 'user-session-token': token } });
+*/
+app.delete('/delete/RoomArea/:flooringProjectID/:roomName', authenticateToken, async (request, response) => {
+    try
+    {
+        const info = await loadRequestForEditing(request, response, request.params.flooringProjectID);
+        if (!info) return;
+
+        const result = await dbService.getInstance().getProjectRequestSRV().deleteRoom(info.requestID, request.params.roomName);
+        return sendServiceResult(response, result);
+    }
+    catch (err)
+    {
+        console.error('DELETE /delete/RoomArea error:', err);
+        return response.status(500).json({ success: false, error: 'Failed to delete the room.' });
+    }
+});
+
+// Request photos are saved in Frontend/assets/photos, next to the product images, so Apache serves them to the pages.
+// The Photo table stores the path relative to the Frontend folder, e.g. 'assets/photos/request-6-1733421234567.jpg'.
+const REQUEST_PHOTO_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '../Frontend/assets/photos');
+const REQUEST_PHOTO_URL_PREFIX = 'assets/photos/';
+
+/** Writes a decoded photo (from decodeProductImage: PNG, JPEG, WebP or GIF, 5 MB max) and returns its relative path. */
+async function saveRequestPhoto(requestID, image)
+{
+    await fs.mkdir(REQUEST_PHOTO_DIR, { recursive: true });
+    const fileName = `request-${requestID}-${Date.now()}-${crypto.randomBytes(4).toString('hex')}.${image.extension}`; // random part: two uploads in the same millisecond get different names
+    await fs.writeFile(path.join(REQUEST_PHOTO_DIR, fileName), image.buffer);
+    return REQUEST_PHOTO_URL_PREFIX + fileName;
+}
+
+/** Deletes a saved photo file; ignores anything outside the photos folder. */
+async function deleteRequestPhoto(filePath)
+{
+    if (typeof filePath !== 'string' || !filePath.startsWith(REQUEST_PHOTO_URL_PREFIX)) return;
+    try { await fs.unlink(path.join(REQUEST_PHOTO_DIR, path.basename(filePath))); }
+    catch (err) { if (err.code !== 'ENOENT') console.error('Could not delete request photo:', err); }
+}
+
+/* EXAMPLE USE on the FRONTEND: image is a data URL from FileReader.readAsDataURL (PNG, JPEG, WebP or GIF, 5 MB max)
+fetch('http://localhost:5050/insert/Photo', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'user-session-token': token },
+    body: JSON.stringify({ flooringProjectID: 6, image: 'data:image/jpeg;base64,...' })
+});
+*/
+app.post('/insert/Photo', authenticateToken, async (request, response) => {
+    const { flooringProjectID, image } = request.body ?? {};
+    try
+    {
+        const info = await loadRequestForEditing(request, response, flooringProjectID);
+        if (!info) return;
+
+        const db = dbService.getInstance().getProjectRequestSRV();
+        const maxPhotos = db.constructor.MAX_PHOTOS_PER_REQUEST; // 5, from ProjectRequestService
+        if (await db.countPhotos(info.requestID) >= maxPhotos)
+        { return response.status(409).json({ success: false, error: `A request can have at most ${maxPhotos} photos. Delete one to add another.` }); }
+
+        const decoded = decodeProductImage(image);
+        if (decoded.error) return response.status(400).json({ success: false, error: decoded.error });
+
+        // Save the file first; if the row can't be saved, remove the file again so nothing is left behind
+        const filePath = await saveRequestPhoto(info.requestID, decoded);
+        const result = await db.addPhoto(info.requestID, filePath);
+        if (!result.ok) await deleteRequestPhoto(filePath);
+
+        return sendServiceResult(response, result, 201, result.photo);
+    }
+    catch (err)
+    {
+        console.error('POST /insert/Photo error:', err);
+        return response.status(500).json({ success: false, error: 'Failed to upload the photo.' });
+    }
+});
+
+/* EXAMPLE USE on the FRONTEND
+fetch('http://localhost:5050/delete/Photo/3', { method: 'DELETE', headers: { 'user-session-token': token } });
+*/
+app.delete('/delete/Photo/:photoID', authenticateToken, async (request, response) => {
+    try
+    {
+        const db = dbService.getInstance().getProjectRequestSRV();
+        const photo = await db.getPhoto(request.params.photoID);
+        if (!photo) return response.status(404).json({ success: false, error: 'Photo not found.' });
+
+        const info = await loadRequestForEditing(request, response, photo.requestID);
+        if (!info) return;
+
+        const result = await db.deletePhoto(photo.photoID);
+        if (result.ok) await deleteRequestPhoto(result.filePath);
+        return sendServiceResult(response, result);
+    }
+    catch (err)
+    {
+        console.error('DELETE /delete/Photo error:', err);
+        return response.status(500).json({ success: false, error: 'Failed to delete the photo.' });
+    }
+});
+
+// #endregion ROOMS & PHOTOS
+
+// #endregion FLOORING REQUESTS
 
 // set up the web server listener
 dotenv.config();

@@ -1,4 +1,5 @@
 import { ADDRESS_TC, CLIENT_TC, FLOORING_PRODUCT_TC, FLOORING_REQUEST_TC } from "../../Public/constants.js";
+import { removeSessionStorageContents, signOutBackend, SSID_USER_ID, SSID_USER_TOKEN } from "../../Public/sessionMGMT.js";
 
 export function updatePaginationUI(paginationContainerSelector, currentPage, hasNextPage) 
 {
@@ -18,7 +19,7 @@ export function setupHeaderUI(clientName = 'Guest', indexLocation = '../index.ht
 {
     const nameEl = document.querySelector('#header-client-name');
     const signOutBtn = document.querySelector('#sign-out-btn');
-    const dashboardBtn = document.querySelector('dashboard-page-btn');
+    const dashboardBtn = document.querySelector('#dashboard-btn');
 
     if (nameEl) 
     { nameEl.textContent = clientName; }
@@ -37,9 +38,11 @@ export function setupHeaderUI(clientName = 'Guest', indexLocation = '../index.ht
         });
     }
 
-    if (dashboardBtn && dashboardLink) 
+    // The Dashboard button is a <button>, so it navigates on click; hidden when the user is already on their dashboard
+    if (dashboardBtn) 
     {
-        dashboardBtn.setAttribute(href=`${dashboardLink}`);
+        if (dashboardLink) { dashboardBtn.addEventListener('click', () => { window.location.href = dashboardLink; }); }
+        else { dashboardBtn.hidden = true; }
     }
 }
 

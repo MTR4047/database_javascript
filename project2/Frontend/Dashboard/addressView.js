@@ -1,4 +1,4 @@
-import { ADDRESS_TC, CLIENT_TC, tableLimit } from "../../Public/constants.js";
+import { ADDRESS_TC, ADDRESS_TC_ALIAS, CLIENT_TC, FLOORING_REQUEST_TC_ALIAS, QUOTE_TC_ALIAS, tableLimit } from "../../Public/constants.js";
 import { fetchActiveRole, getDashboardUrl, SSID_USER_TOKEN, SSID_USER_ID } from "../../Public/sessionMGMT.js";
 import { setupHeaderUI, updatePaginationUI, formatHeaderLabel, createCellContent, setBanner, syncFilterDirtyState, setRefreshHighlighted } from "../Stylesheets/generalUIElements.js";
 
@@ -168,45 +168,6 @@ function renderRequestsTable(rows)
 }
 // #endregion
 
-async function loadRequests(page = 1) 
-{
-    const token = sessionStorage.getItem(SSID_USER_TOKEN);
-    state.currentPage = Math.max(1, Number(page) || 1);
-
-    let res;
-    try {
-        res = await fetch(`http://localhost:5050/search/AddressFlooringRequests/${state.currentPage}`, {
-            method: "POST",
-            headers: {
-                "Content-Type": "application/json",
-                [SSID_USER_TOKEN]: token,
-                "html-origin": "AddressView.html"
-            },
-            body: JSON.stringify({
-                [CLIENT_TC.clientID]: null, // Checked via sessionNumericalID on server for non-contractors
-                [ADDRESS_TC.addressID]: state.addressID
-            })
-        });
-    } catch (err) 
-    {
-        setBanner(`Network error loading flooring requests: ${err.message}`);
-        return;
-    }
-
-    const resData = await res.json().catch(() => ({}));
-    if (!res.ok || resData.success === false) {
-        setBanner(resData.message || `Failed to load flooring requests (${res.status}).`);
-        return;
-    }
-
-    const items = Array.isArray(resData.data) ? resData.data : [];
-    state.hasNextPage = items.length > tableLimit;
-    const pageRows = state.hasNextPage ? items.slice(0, tableLimit) : items;
-
-    renderRequestsTable(pageRows);
-    updatePaginationUI("#requests-pagination", state.currentPage, state.hasNextPage);
-}
-
 async function loadRequests(page = 1, statuses = state.appliedStatuses) 
 {
     const token = sessionStorage.getItem(SSID_USER_TOKEN);
@@ -240,8 +201,8 @@ async function loadRequests(page = 1, statuses = state.appliedStatuses)
     const items = Array.isArray(resData.data) ? resData.data : [];
     state.currentPage = targetPage;
     state.appliedStatuses = [...statuses];
-    state.hasNextPage = items.length > PAGE_SIZE;
-    const pageRows = state.hasNextPage ? items.slice(0, PAGE_SIZE) : items;
+    state.hasNextPage = items.length > tableLimit;
+    const pageRows = state.hasNextPage ? items.slice(0, tableLimit) : items;
 
     setRefreshHighlighted(false);
     renderRequestsTable(pageRows);

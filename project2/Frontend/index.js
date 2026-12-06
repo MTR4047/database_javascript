@@ -102,7 +102,7 @@ loginForm.onsubmit = async function(e)
             sessionStorage.setItem(SSID_USER_ID, resData.data.email);
             sessionStorage.setItem(SSID_USER_TOKEN, resData.token);
             sessionStorage.setItem(SSID_USER_LAST_ACTIVE, resData.activeTime);
-            window.location.href = getDashboardUrl(resData.data.role);
+            window.location.href = `./Dashboard/${getDashboardUrl(resData.data.role)}`;
         } 
         else { showLoginError(resData.error || 'Invalid credentials. Check username and password.'); }
     } 
@@ -158,7 +158,7 @@ registerForm.onsubmit = async function(e)
             sessionStorage.setItem(SSID_USER_ID, resData.data.email);
             sessionStorage.setItem(SSID_USER_TOKEN, resData.token);
             sessionStorage.setItem(SSID_USER_LAST_ACTIVE, resData.activeTime);
-            window.location.href = getDashboardUrl(resData.data.role);
+            window.location.href = `./Dashboard/${getDashboardUrl(resData.data.role)}`;
         } 
         else { showRegisterError(resData.error || 'Registration failed.'); }
     } 

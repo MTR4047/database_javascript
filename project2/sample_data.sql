@@ -83,9 +83,9 @@ INSERT INTO FlooringRequest
 (13, 10, 10, CURDATE() + INTERVAL 15 DAY,  CURDATE() + INTERVAL 25 DAY,   800.00, 'Budget is tight; open to cheaper options.',                                       'negotiating', NULL);
 
 INSERT INTO Photo (photoID, requestID, filePath) VALUES
-(1, 1, 'uploads/request1_kitchen.jpg'),
-(2, 1, 'uploads/request1_hallway.jpg'),
-(3, 7, 'uploads/request7_basement.jpg');
+(1, 1, 'assets/photos/sample-request1-kitchen.jpg'),
+(2, 1, 'assets/photos/sample-request1-hallway.jpg'),
+(3, 7, 'assets/photos/sample-request7-basement.jpg');
 
 -- Each room has a desired product OR a desired category, never both.
 INSERT INTO RoomArea

@@ -7,7 +7,7 @@ async function checkExistingSession() {
     const user = sessionStorage.getItem(SSID_USER_ID);
 
     const role = await fetchActiveRole(token, user);
-    const dashboardLink = `./${getDashboardUrl(role)}`;
+    const dashboardLink = `../Dashboard/${getDashboardUrl(role)}`;
     setupHeaderUI(user, "../index.html", dashboardLink);
 }
 

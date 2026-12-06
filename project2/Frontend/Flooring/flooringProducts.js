@@ -1,6 +1,6 @@
 import { FLOORING_PRODUCT_TC as P, ROOMAREA_TC } from "../../Public/constants.js";
-import { fetchActiveRole, getDashboardUrl, removeSessionStorageContents, ROLES, setupHeaderUI, signOutBackend, SSID_USER_ID, SSID_USER_TOKEN } from "../../Public/sessionMGMT.js";
-import { updatePaginationUI } from "../Stylesheets/generalUIElements.js";
+import { fetchActiveRole, getDashboardUrl, removeSessionStorageContents, ROLES, signOutBackend, SSID_USER_ID, SSID_USER_TOKEN } from "../../Public/sessionMGMT.js";
+import { setupHeaderUI, updatePaginationUI } from "../Stylesheets/generalUIElements.js";
 
 const API_BASE = 'http://localhost:5050';
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
@@ -128,7 +128,6 @@ async function checkExistingSession()
 
     state.role = role;
     setupHeaderUI(user, '../index.html', `../Dashboard/${getDashboardUrl(role)}`);
-    $('#dashboard-btn')?.addEventListener('click', () => { window.location.href = `../Dashboard/${getDashboardUrl(role)}`; });
     return true;
 }
 

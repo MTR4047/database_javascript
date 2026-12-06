@@ -17,11 +17,11 @@ connection.connect((err) => {
 });
 
 // 2. Import modular domain sub-services
-import ClientSRV from './services/clientService';
-import ProductSRV from './services/productService';
-import ProjectRequestSRV from './services/projectRequestService';
-import FinancialSRV from './services/financialService';
-import { fixPage, sanitizeInteger, tableLimit } from '../Public/constants';
+import ClientSRV from './services/clientService.js';
+import ProductSRV from './services/productService.js';
+import ProjectRequestSRV from './services/projectRequestService.js';
+import FinancialSRV from './services/financialService.js';
+import { fixPage, sanitizeInteger, tableLimit } from '../Public/constants.js';
 
 /**
  * @param {Map<*, Function>} transformerMap
@@ -54,7 +54,8 @@ export class DbService
         const direction = isAscending ? 'ASC' : 'DESC';
 
         // MUST BE: ORDER BY ... LIMIT ... OFFSET ...
-        return `ORDER BY ${sortColumn} ${direction} LIMIT ${fetchLimit} OFFSET ${offset};`;
+        // No ';' here: the queries that use this add their own, and two in a row (';;') is a MySQL syntax error
+        return `ORDER BY ${sortColumn} ${direction} LIMIT ${fetchLimit} OFFSET ${offset}`;
     }
 
     static getDbOffset()    { return this.#offset; }
@@ -447,7 +448,7 @@ export class DbService
 export default {
     /** @returns {DbService} */
     getInstance: (conn = connection) => {
-        if (!instance) instance = new MasterDbService(conn);
+        if (!instance) instance = new DbService(conn);
         return instance;
     },
     connection
