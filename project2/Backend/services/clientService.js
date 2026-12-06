@@ -706,7 +706,7 @@ export default class ClientService
             if (!hasAccess) return null;
         }
 
-        const sql = `SELECT a.${ADDRESS_TC.street}, a.${ADDRESS_TC.city}, a.${ADDRESS_TC.state}, a.${ADDRESS_TC.postalCode}
+        const sql = `SELECT a.${ADDRESS_TC.addressID}, a.${ADDRESS_TC.street}, a.${ADDRESS_TC.city}, a.${ADDRESS_TC.state}, a.${ADDRESS_TC.postalCode}
         FROM ${ADDRESS_TN} a WHERE a.${ADDRESS_TC.addressID} = ? LIMIT 1;`;
 
         const rows = await this.runQuery(sql, [cleanAddressID]);
@@ -747,7 +747,7 @@ export default class ClientService
 
         const rows = await this.runQuery(sql, [cleanAddressID, cleanClientID, cleanAddressID]);
         return rows.length > 0;
-    }    
+    }
 
     // #endregion OPERATIONAL FUNCTIONS
 

@@ -213,6 +213,23 @@ export default class ProjectRequestService
 
         return this.runQuery(sql, queryParams)
     }
+    async canClientAccessRequest(requestID, clientID) 
+    {
+        const CLIENT_TC = ClientService.CLIENT_SRV_TC; const CLIENT_TN = ClientService.CLIENT_SRV_TN;
+        const REQUEST_TC = ProjectRequestService.FLOORING_REQUEST_SRV_TC; const REQUEST_TN = ProjectRequestService.FLOORING_REQUEST_SRV_TN;
+
+        const cleanRequestID = sanitizeInteger(requestID, true); const cleanClientID = sanitizeInteger(clientID, true);
+        if (!cleanRequestID || !cleanClientID) return false;
+
+        // Check any flooring request for this client
+        const sql = `SELECT 1
+            FROM ${CLIENT_TN} c LEFT JOIN ${REQUEST_TN} r ON r.${REQUEST_TC.clientID} = c.${CLIENT_TC.clientID} 
+            WHERE c.${CLIENT_TC.clientID} = ? AND r.${REQUEST_TC.requestID} = ?
+        `;
+
+        const rows = await this.runQuery(sql, [cleanClientID, cleanRequestID]);
+        return rows.length > 0;
+    }
 
     // #region CREATE A REQUEST (FlooringProjectDetails.html, "Create New Flooring Request")
     // A request counts as "open" until it is accepted, rejected, cancelled or completed

@@ -9,7 +9,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import dbService from './db.js';  // Monolithic DBService that hosts compartmentalized services
 import { SESSION_TIMEOUT_MS, UPDATE_THRESHOLD_MS, CHECK_INTERVAL_MS, BUCKET_MS, SessionExpirationBuckets, ROLES, SSID_USER_TOKEN, SSID_USER_ID } from '../Public/sessionMGMT.js';
-import { ADDRESS_TC, CLIENT_TC, fixPage, userID_alias } from '../Public/constants.js';
+import { ADDRESS_TC, CLIENT_TC, fixPage, FLOORING_REQUEST_TC, userID_alias } from '../Public/constants.js';
 
 dotenv.config();
 const app = express();
@@ -1020,6 +1020,56 @@ app.post('/insert/FlooringRequest', authenticateToken, async (request, response)
     {
         console.error('POST /insert/FlooringRequest error:', err);
         return response.status(500).json({ success: false, error: 'Failed to submit the flooring request.' });
+    }
+});
+
+/* EXAMPLE USE on the FRONTEND
+fetch('/search/RequestID', {
+    method: 'POST',
+    headers: { 
+        'Content-Type': 'application/json',
+        'user-session-token': ${token}
+    },
+    body: JSON.stringify({
+        requestID: 1
+    })
+});
+*/
+app.post('/search/RequestID', authenticateToken, async (request, response) => {
+    const sessionClientID = request.userNumericalID;
+    const requestID = request.body?.[FLOORING_REQUEST_TC.requestID] ?? request.body?.requestID ?? null;
+    const isContractor = request.role === ROLES.CONTRACTOR;
+
+    if (requestID === null || requestID === undefined || String(requestID).trim() === '') 
+    { return response.status(400).json({ success: false, message: 'Request ID is required.' }); }
+
+    try 
+    {
+        const db = dbService.getInstance().getProjectRequestSRV();
+
+        if (isContractor) 
+        {
+            const flooringReq = await db.getFlooringRequest(requestID);
+            if (!flooringReq) { return response.status(404).json({ success: false, message: 'Flooring request not found.' }); }
+            return response.status(200).json({ success: true, data: flooringReq });
+        }
+
+        if (!sessionClientID) 
+        { return response.status(401).json({ success: false, message: 'Authenticated client ID is missing.' }); }
+
+        const hasAccess = await db.canClientAccessRequest(requestID, sessionClientID);
+        if (!hasAccess) { return response.status(403).json({ success: false, message: 'Access denied for this address.' }); }
+
+        // We can omit sending in the clientID here, because providing it checks if the client has access again
+        const flooringReq = await db.getFlooringRequest(requestID);
+        if (!flooringReq) { return response.status(404).json({ success: false, message: 'Flooring request not found.' }); }
+
+        return response.status(200).json({ success: true, data: flooringReq });
+    } 
+    catch (err) 
+    {
+        console.error('Error in POST /search/RequestID:', err);
+        return response.status(500).json({ success: false, message: 'Failed to retrieve address details.' });
     }
 });
 
