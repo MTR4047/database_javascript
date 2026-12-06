@@ -1,4 +1,4 @@
-import { BILL_ITEM_TC, BILL_ITEM_TN, BILL_TC, BILL_TN, INSTALLATION_ORDER_TC, INSTALLATION_ORDER_TN, NEGOTIATION_TC, NEGOTIATION_TN, ORDER_MATERIAL_USAGE_TC, ORDER_MATERIAL_USAGE_TN, PAYMENT_TC, PAYMENT_TN, QUOTE_ITEM_TC, QUOTE_ITEM_TN, QUOTE_TC, QUOTE_TN, sanitizeDateValue, sanitizeDecimal, sanitizeInteger, sanitizeString } from "../../Public/constants.js";
+import { BILL_ITEM_TC, BILL_ITEM_TN, BILL_TC, BILL_TN, fixBatch, fixPage, INSTALLATION_ORDER_TC, INSTALLATION_ORDER_TN, NEGOTIATION_TC, NEGOTIATION_TN, ORDER_MATERIAL_USAGE_TC, ORDER_MATERIAL_USAGE_TN, PAYMENT_TC, PAYMENT_TN, QUOTE_ITEM_TC, QUOTE_ITEM_TN, QUOTE_TC, QUOTE_TN, quoteBillBatchLimit, quoteBillBatchQuantity, sanitizeDateValue, sanitizeDecimal, sanitizeInteger, sanitizeString } from "../../Public/constants.js";
 import { ROLES } from "../../Public/sessionMGMT.js";
 import { DbService } from "../db.js";
 
@@ -39,6 +39,55 @@ export default class FinancialService
     { return DbService.returnOffsetSTMT(page, sortColumn, isAscending); }
     returnOffsetSTMT_QuoteItem(page = 1, sortColumn = FinancialService.QUOTE_ITEM_SRV_TC.quoteID, isAscending = true) 
     { return DbService.returnOffsetSTMT(page, sortColumn, isAscending); }
+
+    // #region TYPE DEFS
+    /**
+     * @typedef {Object} QuoteRecord
+     * @property {number} quoteID
+     * @property {number} requestID
+     * @property {string} status
+     */
+
+    /**
+     * @typedef {Object} QuoteItemRecord
+     * @property {number} quoteItemID
+     * @property {number} quoteID
+     * @property {number} lineNumber
+     */
+
+    /**
+     * @typedef {Object} InstallationOrderRecord
+     * @property {number} orderID
+     * @property {number} quoteID
+     * @property {string} status
+     */
+
+    /**
+     * @typedef {Object} NegotiationRecord
+     * @property {number} negotiationID
+     * @property {number|null} quoteID
+     * @property {number|null} billID
+     * @property {string} sender
+     * @property {string|Date} createdAt
+     */
+
+    /**
+     * @typedef {Object} QuoteSectionFlags
+     * @property {boolean} [overview=true]
+     * @property {boolean} [items=true]
+     * @property {boolean} [installationOrder=true]
+     * @property {boolean} [negotiations=false]
+     */
+
+    /**
+     * @typedef {Object} QuoteDetailsBundle
+     * @property {QuoteRecord|null} quote
+     * @property {QuoteItemRecord[]} items
+     * @property {InstallationOrderRecord|null} installationOrder
+     * @property {NegotiationRecord[]} negotiations
+     */
+
+    // #endregion
 
     // #region HELPER UPDATE FUNCS
     #transformersQuotesMap = new Map([
@@ -115,7 +164,129 @@ export default class FinancialService
 
     // #region OPERATIONAL FUNCTIONS
 
+    /** Normalizes an array of raw quoteIDs into deduplicated positive integers.
+     * @param {Array<number|string>} IDs
+     * @returns {number[]}
+    */
+    static normalizePositiveIDs(IDs) 
+    {
+        if (!Array.isArray(IDs) || IDs.length === 0) return [];
+        const unique = new Set();
 
+        for (const rawID of IDs) 
+        {
+            const cleanID = sanitizeInteger(rawID, true);
+            if (cleanID) unique.add(cleanID);
+        }
+
+        return Array.from(unique);
+    }
+
+    /** Returns quote line items grouped by quoteID for the given quoteIDs.
+     * @param {Array<number|string>} quoteIDs
+     * @param {boolean} [requireNorm=false] 
+     * @returns {Map<number, QuoteItemRecord[]>}
+    */
+    async getQuoteItemsByQuoteIDs(quoteIDs, requireNorm = false) 
+    {
+        const QUOTE_TC = FinancialService.QUOTE_SRV_TC;
+        const QUOTE_ITEM_TC = FinancialService.QUOTE_ITEM_SRV_TC; const QUOTE_ITEM_TN = FinancialService.QUOTE_ITEM_SRV_TN;
+
+        let normIds;
+        if (requireNorm === true)   { normIds = FinancialService.normalizePositiveIDs(quoteIDs); }
+        else                        { normIds = quoteIDs; }
+
+        /** @type {Map<number, QuoteItemRecord[]>} */ const itemsByQuoteID = new Map();
+        if (normIds.length === 0) return itemsByQuoteID;
+
+        const placeholders = normIds.map(() => "?").join(", ");
+        const sql = `SELECT qi.* FROM ${QUOTE_ITEM_TN} qi
+            WHERE qi.${QUOTE_TC.quoteID} IN (${placeholders})
+            ORDER BY qi.${QUOTE_TC.quoteID} ASC, qi.${QUOTE_ITEM_TC.lineNumber ?? "lineNumber"} ASC, qi.${QUOTE_ITEM_TC.quoteItemID ?? "quoteItemID"} ASC
+        `;
+
+        const rows = await this.runQuery(sql, normIds);
+        for (const row of rows || []) 
+        {
+            const qid = sanitizeInteger(row[QUOTE_TC.quoteID] ?? row.quoteID, true);
+            if (!qid) continue;
+            
+            if (!itemsByQuoteID.has(qid)) itemsByQuoteID.set(qid, []);
+            itemsByQuoteID.get(qid).push(row);
+        }
+
+        return itemsByQuoteID;
+    }
+
+    /** Fetches a batch of quotes for a request along with optional sub-sections.
+     * @param {number|string} requestID
+     * @param {number|string} batch
+     * @param {QuoteSectionFlags} [flags]
+     * @returns {Promise<QuoteDetailsBundle[]>}
+    */
+    async getRequestQuoteDetails(requestID, batch = 1, flags = {}) 
+    {
+        const QUOTE_TC = FinancialService.QUOTE_SRV_TC; const QUOTE_TN = FinancialService.QUOTE_SRV_TN;
+
+        const cleanRequestID = requestID != null && String(requestID).trim() !== "" ? sanitizeInteger(requestID, true): null;
+        if (!cleanRequestID) return [];
+
+        const cleanBatch = fixBatch(batch);         const offset = (cleanBatch - 1) * quoteBillBatchQuantity;
+        const createdAtCol = QUOTE_TC.createdAt;    const quoteIDCol = QUOTE_TC.quoteID;
+
+        const includeOverview = flags.overview !== false;
+        const includeItems = flags.items !== false;
+        const includeOrder = flags.installationOrder !== false;
+        const includeNegotiations = flags.negotiations === true;
+
+        const selectClause = includeOverview ? "q.*" : `q.${quoteIDCol}, q.${QUOTE_TC.requestID}`;
+        const quotesSql = `SELECT ${selectClause} FROM ${QUOTE_TN} q 
+            WHERE q.${QUOTE_TC.requestID} = ?
+            ORDER BY q.${createdAtCol} DESC, q.${quoteIDCol} DESC LIMIT ? OFFSET ?
+        `;
+
+        const quotes = await this.runQuery(quotesSql, [cleanRequestID, quoteBillBatchQuantity, offset]);
+        if (!Array.isArray(quotes) || quotes.length === 0) return [];
+
+        const quoteIDs = quotes.map((q) => sanitizeInteger(q[quoteIDCol] ?? q.quoteID, true)).filter(Boolean);
+        let dedupQuoteIDs = null;
+        if (includeItems || includeOrder || includeNegotiations) { dedupQuoteIDs = FinancialService.normalizePositiveIDs(quoteIDs); }        
+
+        const [itemsMap, ordersMap, negotiationsMap] = await Promise.all([
+            includeItems ? this.getQuoteItemsByQuoteIDs(dedupQuoteIDs): Promise.resolve(new Map()),
+            includeOrder ? this.getInstallationOrdersByQuoteIDs(dedupQuoteIDs): Promise.resolve(new Map()),
+            includeNegotiations ? this.getNegotiationsByQuoteBillIDs(dedupQuoteIDs): Promise.resolve(new Map())
+        ]);
+
+        /** @type {QuoteDetailsBundle[]} */
+        return quotes.map((q) => {
+            const qid = sanitizeInteger(q[quoteIDCol] ?? q.quoteID, true);
+            return {
+                quote: includeOverview ? q: null,
+                items: includeItems && qid ? (itemsMap.get(qid) ?? []) : [],
+                installationOrder: includeOrder && qid ? (ordersMap.get(qid) ?? null) : null,
+                negotiations: includeNegotiations && qid ? (negotiationsMap.get(qid) ?? []) : []
+            };
+        });
+    }
+    
+    /**Returns the total number of quotes associated with a flooring request.
+     * @param {number|string|null|undefined} requestID
+     * @returns {Promise<number>}
+     */
+    async getTotalRequestQuotes(requestID) 
+    {
+        const QUOTE_TC = FinancialService.QUOTE_SRV_TC; const QUOTE_TN = FinancialService.QUOTE_SRV_TN;
+
+        const cleanRequestID = requestID != null && String(requestID).trim() !== "" ? sanitizeInteger(requestID, true): null;
+        if (!cleanRequestID) return 0;
+
+        const sql = `SELECT COUNT(*) AS total FROM ${QUOTE_TN} WHERE ${QUOTE_TC.requestID} = ?`;
+        const rows = await this.runQuery(sql, [cleanRequestID]);
+        const total = Number(rows?.[0]?.total ?? 0);
+
+        return Number.isFinite(total) ? total: 0;
+    }
 
     // #endregion OPERATIONAL FUNCTIONS
 
@@ -185,7 +356,35 @@ export default class FinancialService
 
     // #region OPERATIONAL FUNCTIONS
 
+    /** Returns associated installation orders keyed by quoteID for the given quoteIDs.
+     * @param {Array<number|string>} quoteIDs
+     * @param {boolean} [requireNorm=false] 
+     * @returns {Map<number, InstallationOrderRecord>}
+    */
+    async getInstallationOrdersByQuoteIDs(quoteIDs, requireNorm = false) 
+    {
+        const ORDER_TC = FinancialService.INSTALLATION_ORDER_SRV_TC; const ORDER_TN = FinancialService.INSTALLATION_ORDER_SRV_TN;
+        
+        let normIds;
+        if (requireNorm === true)   { normIds = FinancialService.normalizePositiveIDs(quoteIDs); }
+        else                        { normIds = quoteIDs; }
 
+        /** @type {Map<number, InstallationOrderRecord>} */ const ordersByQuoteID = new Map();
+        if (normIds.length === 0) return ordersByQuoteID;
+
+        const orderQuoteCol = ORDER_TC.quoteID;
+        const placeholders = normIds.map(() => "?").join(", ");
+        const sql = `SELECT io.* FROM ${ORDER_TN} io WHERE io.${orderQuoteCol} IN (${placeholders})`;
+
+        const rows = await this.runQuery(sql, normIds);
+        for (const row of rows || []) 
+        {
+            const qid = sanitizeInteger(row[orderQuoteCol] ?? row.quoteID, true);
+            if (qid && !ordersByQuoteID.has(qid)) { ordersByQuoteID.set(qid, row); }
+        }
+
+        return ordersByQuoteID;
+    }
 
     // #endregion OPERATIONAL FUNCTIONS
 
@@ -219,6 +418,47 @@ export default class FinancialService
     { return DbService.returnOffsetSTMT(page, sortColumn, isAscending); }
     returnOffsetSTMT_BillItem(page = 1, sortColumn = FinancialService.BILL_ITEM_SRV_TC.lineNumber, isAscending = true) 
     { return DbService.returnOffsetSTMT(page, sortColumn, isAscending); }
+
+    // #region typedefs
+
+    /**
+     * @typedef {Object} BillRecord
+     * @property {number} billID
+     * @property {number} orderID
+     * @property {string|Date} generatedAt
+     * @property {'unpaid'|'disputed'|'paid'|'superseded'} status
+     */
+
+    /**
+     * @typedef {Object} BillItemRecord
+     * @property {number} billItemID
+     * @property {number} billID
+     * @property {number} lineNumber
+     */
+
+    /**
+     * @typedef {Object} PaymentRecord
+     * @property {number} billID
+     * @property {string|Date} paidAt
+     */
+
+    /**
+     * @typedef {Object} BillSectionFlags
+     * @property {boolean} [overview=true]
+     * @property {boolean} [items=true]
+     * @property {boolean} [payment=true]
+     * @property {boolean} [negotiations=false]
+     */
+
+    /**
+     * @typedef {Object} BillDetailsBundle
+     * @property {BillRecord|null} bill
+     * @property {BillItemRecord[]} items
+     * @property {PaymentRecord|null} payment
+     * @property {NegotiationRecord[]} negotiations
+     */
+
+    // #endregion
 
     // #region HELPER UPDATE FUNCS    
     #transformersBillsMap = new Map([        
@@ -266,7 +506,163 @@ export default class FinancialService
 
     // #region OPERATIONAL FUNCTIONS
 
+    /** Returns bill line items grouped by billID for the given billIDs.
+     * @param {Array<number|string>} billIDs
+     * @returns {Promise>}
+     */
+    async getBillItemsByBillIDs(billIDs, requireNorm = false) 
+    {
+        const BILL_ITEM_TC = FinancialService.BILL_ITEM_SRV_TC; const BILL_ITEM_TN = FinancialService.BILL_ITEM_SRV_TN;
 
+        let normIds = null;
+        if (requireNorm === true)   { normIds = FinancialService.normalizePositiveIDs(billIDs); }
+        else                        { normIds = billIDs; }
+        
+        /** @type {Map<number, BillItemRecord[]>} */ const itemsByBillID = new Map();
+        if (normIds.length === 0) return itemsByBillID;
+
+        const billCol = BILL_ITEM_TC.billID;
+        const placeholders = normIds.map(() => "?").join(", ");
+
+        const sql = `SELECT bi.* FROM ${BILL_ITEM_TN} bi
+            WHERE bi.${billCol} IN (${placeholders})
+            ORDER BY bi.${billCol} ASC, bi.${BILL_ITEM_TC.lineNumber} ASC, bi.${BILL_ITEM_TC.billItemID} ASC
+        `;
+
+        const rows = await this.runQuery(sql, normIds);
+        for (const row of rows || []) 
+        {
+            const bid = sanitizeInteger(row[billCol] ?? row.billID, true);
+            if (!bid) continue;
+
+            if (!itemsByBillID.has(bid)) itemsByBillID.set(bid, []);
+            itemsByBillID.get(bid).push(row);
+        }
+
+        return itemsByBillID;
+    }
+
+    /** Returns associated payments (1:1 by billID) keyed by billID.
+     * @param {Array<number|string>} billIDs
+     * @returns {Promise>}
+     */
+    async getPaymentsByBillIDs(billIDs, requireNorm = false) 
+    {
+        const BILL_TC = FinancialService.BILL_SRV_TC;
+        const PAYMENT_TC = FinancialService.PAYMENT_SRV_TC; const PAYMENT_TN = FinancialService.PAYMENT_SRV_TN;
+
+        let normIds;
+        if (requireNorm === true)   { normIds = FinancialService.normalizePositiveIDs(billIDs); }
+        else                        { normIds = billIDs; }
+
+        /** @type {Map<number, PaymentRecord>} */ const paymentsByBillID = new Map();
+        if (normIds.length === 0) return paymentsByBillID;
+
+        const billCol = PAYMENT_TC?.billID ?? BILL_TC.billID ?? "billID";
+        const placeholders = normIds.map(() => "?").join(", ");
+
+        const sql = `SELECT p.* FROM ${PAYMENT_TN} p WHERE p.${billCol} IN (${placeholders})`;
+
+        const rows = await this.runQuery(sql, normIds);
+        for (const row of rows || []) 
+        {
+            const bid = sanitizeInteger(row[billCol] ?? row.billID, true);
+            if (bid && !paymentsByBillID.has(bid)) { paymentsByBillID.set(bid, row); }
+        }
+
+        return paymentsByBillID;
+    }
+
+    /** Fetches a batch of bills for a flooring request along with optional sub-sections.
+     * @param {number|string} requestID
+     * @param {number|string} [batch=1]
+     * @param {BillSectionFlags} [flags={}]
+     * @returns {Promise<BillDetailsBundle[]>}
+     */
+    async getRequestBillDetails(requestID, batch = 1, flags = {}) 
+    {
+        const BILL_TC = FinancialService.BILL_SRV_TC;                   const BILL_TN = FinancialService.BILL_SRV_TN;
+        const ORDER_TC = FinancialService.INSTALLATION_ORDER_SRV_TC;    const ORDER_TN = FinancialService.INSTALLATION_ORDER_SRV_TN;
+        const QUOTE_TC = FinancialService.QUOTE_SRV_TC;                 const QUOTE_TN = FinancialService.QUOTE_SRV_TN;
+
+        const cleanRequestID = requestID != null && String(requestID).trim() !== "" ? sanitizeInteger(requestID, true): null;
+        if (!cleanRequestID) return [];
+
+        const cleanBatch = fixBatch(batch); const offset = (cleanBatch - 1) * quoteBillBatchQuantity;
+
+        const billIDCol = BILL_TC.billID ?? "billID";
+        const orderIDCol = BILL_TC.orderID ?? ORDER_TC.orderID ?? "orderID";
+
+        const includeOverview = flags.overview !== false;
+        const includeItems = flags.items !== false;
+        const includePayment = flags.payment !== false;
+        const includeNegotiations = flags.negotiations === true;
+
+        const selectClause = includeOverview ? "b.*" : `b.${billIDCol}, b.${orderIDCol}`;
+
+        const billsSql = `
+            SELECT ${selectClause}
+            FROM ${BILL_TN} b
+            INNER JOIN ${ORDER_TN} io ON b.${orderIDCol} = io.${orderIDCol}
+            INNER JOIN ${QUOTE_TN} q ON io.${ORDER_TC.quoteID} = q.${QUOTE_TC.quoteID}
+            WHERE q.${QUOTE_TC.requestID} = ?
+            ORDER BY b.${BILL_TC.generatedAt} DESC, b.${billIDCol} DESC
+            LIMIT ? OFFSET ?
+        `;
+
+        const bills = await this.runQuery(billsSql, [cleanRequestID, quoteBillBatchQuantity, offset]);
+        if (!Array.isArray(bills) || bills.length === 0) return [];
+
+        const rawBillIDs = bills.map((b) => sanitizeInteger(b[billIDCol] ?? b.billID, true)).filter(Boolean);
+        const dedupBillIDs = (includeItems || includePayment || includeNegotiations) ? normalizePositiveIDs(rawBillIDs): [];
+
+        const [itemsMap, paymentsMap, negotiationsMap] = await Promise.all([
+            includeItems ? this.getBillItemsByBillIDs(dedupBillIDs) : Promise.resolve(new Map()),
+            includePayment ? this.getPaymentsByBillIDs(dedupBillIDs) : Promise.resolve(new Map()),
+            includeNegotiations ? this.getNegotiationsByQuoteBillIDs(dedupBillIDs, false) : Promise.resolve(new Map())
+        ]);
+
+        /** @type {BillDetailsBundle[]} */
+        return bills.map((b) => {
+            const bid = sanitizeInteger(b[billIDCol] ?? b.billID, true);
+            return {
+                bill: includeOverview ? b : null,
+                items: includeItems && bid ? (itemsMap.get(bid) ?? []) : [],
+                payment: includePayment && bid ? (paymentsMap.get(bid) ?? null) : null,
+                negotiations: includeNegotiations && bid ? (negotiationsMap.get(bid) ?? []) : []
+            };
+        });
+    }
+
+    /** Returns the total number of bills associated with a flooring request.
+     * @param {number|string|null|undefined} requestID
+     * @returns {Promise<number>}
+     */
+    async getTotalRequestBills(requestID) 
+    {
+        const BILL_TC = FinancialService.BILL_SRV_TC;                   const BILL_TN = FinancialService.BILL_SRV_TN;
+        const ORDER_TC = FinancialService.INSTALLATION_ORDER_SRV_TC;    const ORDER_TN = FinancialService.INSTALLATION_ORDER_SRV_TN;
+        const QUOTE_TC = FinancialService.QUOTE_SRV_TC;                 const QUOTE_TN = FinancialService.QUOTE_SRV_TN;
+
+        const cleanRequestID = requestID != null && String(requestID).trim() !== "" ? sanitizeInteger(requestID, true): null;
+        if (!cleanRequestID) return 0;
+
+        const orderIDCol = BILL_TC.orderID ?? ORDER_TC.orderID ?? "orderID";
+        const orderQuoteCol = ORDER_TC.quoteID ?? QUOTE_TC.quoteID ?? "quoteID";
+        const quoteIDCol = QUOTE_TC.quoteID ?? "quoteID";
+        const quoteRequestCol = QUOTE_TC.requestID ?? "requestID";
+
+        const sql = `SELECT COUNT(*) AS total FROM ${BILL_TN} b
+            INNER JOIN ${ORDER_TN} io ON b.${orderIDCol} = io.${orderIDCol}
+            INNER JOIN ${QUOTE_TN} q ON io.${orderQuoteCol} = q.${quoteIDCol}
+            WHERE q.${quoteRequestCol} = ?
+        `;
+
+        const rows = await this.runQuery(sql, [cleanRequestID]);
+        const total = Number(rows?.[0]?.total ?? 0);
+
+        return Number.isFinite(total) ? total : 0;
+    }
 
     // #endregion OPERATIONAL FUNCTIONS
     
@@ -316,6 +712,44 @@ export default class FinancialService
 
     // #region OPERATIONAL FUNCTIONS
 
+    /** Returns negotiation messages grouped by quoteID or billID for the given IDs.
+     * @param {Array<number|string>} IDs
+     * @param {boolean} [searchQuote=true] 
+     * @param {boolean} [requireNorm=false] 
+     * @returns {Promise>}
+    */
+    async getNegotiationsByQuoteBillIDs(IDs, searchQuote = true, requireNorm = false) 
+    {
+        const QUOTE_TC = FinancialService.QUOTE_SRV_TC;         const BILL_TC = FinancialService.BILL_SRV_TC;
+        const NEG_TC = FinancialService.NEGOTIATION_SRV_TC;     const NEG_TN = FinancialService.NEGOTIATION_SRV_TN;
+
+        let normIds;
+        if (requireNorm === true)   { normIds = FinancialService.normalizePositiveIDs(IDs); }
+        else                        { normIds = IDs; }
+
+        /** @type {Map<number, NegotiationRecord[]>} */ const negotiationsByQuoteBillID = new Map();
+        if (normIds.length === 0) return negotiationsByQuoteBillID;
+
+        const quoteCol = NEG_TC.quoteID ?? QUOTE_TC.quoteID; const billCol = NEG_TC.billID ?? BILL_TC.billID;
+        const selectCol = searchQuote === false ? billCol: quoteCol;
+        const createdCol = NEG_TC.createdAt;
+        const idCol = NEG_TC.negotiationID;
+        const placeholders = normIds.map(() => "?").join(", ");
+
+        const sql = `SELECT n.* FROM ${NEG_TN} n WHERE n.${selectCol} IN (${placeholders}) ORDER BY n.${createdCol} ASC, n.${selectCol} ASC, n.${idCol} ASC`;
+
+        const rows = await this.runQuery(sql, normIds);
+        for (const row of rows || []) 
+        {
+            const qid = sanitizeInteger(row[quoteCol] ?? row.quoteID, true);
+            if (!qid) continue;
+
+            if (!negotiationsByQuoteBillID.has(qid)) negotiationsByQuoteBillID.set(qid, []);
+            negotiationsByQuoteBillID.get(qid).push(row);
+        }
+
+        return negotiationsByQuoteBillID;
+    }
 
 
     // #endregion OPERATIONAL FUNCTIONS

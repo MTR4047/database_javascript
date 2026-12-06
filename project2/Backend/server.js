@@ -9,7 +9,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import dbService from './db.js';  // Monolithic DBService that hosts compartmentalized services
 import { SESSION_TIMEOUT_MS, UPDATE_THRESHOLD_MS, CHECK_INTERVAL_MS, BUCKET_MS, SessionExpirationBuckets, ROLES, SSID_USER_TOKEN, SSID_USER_ID } from '../Public/sessionMGMT.js';
-import { ADDRESS_TC, CLIENT_TC, fixPage, FLOORING_REQUEST_TC, userID_alias } from '../Public/constants.js';
+import { ADDRESS_TC, CLIENT_TC, fixPage, FLOORING_REQUEST_TC, parseBooleanFlag, userID_alias } from '../Public/constants.js';
 
 dotenv.config();
 const app = express();
@@ -1058,7 +1058,7 @@ app.post('/search/RequestID', authenticateToken, async (request, response) => {
         { return response.status(401).json({ success: false, message: 'Authenticated client ID is missing.' }); }
 
         const hasAccess = await db.canClientAccessRequest(requestID, sessionClientID);
-        if (!hasAccess) { return response.status(403).json({ success: false, message: 'Access denied for this address.' }); }
+        if (!hasAccess) { return response.status(403).json({ success: false, message: 'Access denied for this flooring request.' }); }
 
         // We can omit sending in the clientID here, because providing it checks if the client has access again
         const flooringReq = await db.getFlooringRequest(requestID);
@@ -1069,7 +1069,204 @@ app.post('/search/RequestID', authenticateToken, async (request, response) => {
     catch (err) 
     {
         console.error('Error in POST /search/RequestID:', err);
-        return response.status(500).json({ success: false, message: 'Failed to retrieve address details.' });
+        return response.status(500).json({ success: false, message: 'Failed to retrieve flooring request details.' });
+    }
+});
+
+
+/* EXAMPLE USE on the FRONTEND
+await fetch(`http://localhost:5050/search/Quote/${batch}`, {
+    method: "POST",
+    headers: {
+        "Content-Type": "application/json",
+        [SSID_USER_TOKEN]: token
+    },
+    body: JSON.stringify({
+        requestID,
+        overview: true,
+        items: true,
+        installationOrder: true,
+        negotiations: false
+    })
+});
+*/
+app.post('/search/Quote/:batch', authenticateToken, async (request, response) => {
+    const sessionClientID = request.userNumericalID;
+    const requestID = request.body?.[FLOORING_REQUEST_TC.requestID] ?? request.body?.requestID ?? null;
+    const isContractor = request.role === ROLES.CONTRACTOR;
+    const cleanBatch = fixBatch(request.params.batch);
+
+    if (requestID === null || requestID === undefined || String(requestID).trim() === '') 
+    { return response.status(400).json({ success: false, message: 'Request ID is required to search for its quotes.' }); }
+
+    const body = request.body ?? {};
+    const sectionFlags = 
+    {
+        overview: parseBooleanFlag(body.overview ?? body.includeOverview, true),
+        items: parseBooleanFlag(body.items ?? body.quoteItems ?? body.includeItems, true),
+        installationOrder: parseBooleanFlag(body.installationOrder ?? body.order ?? body.includeInstallationOrder, true),
+        negotiations: parseBooleanFlag(body.negotiations ?? body.negotiation ?? body.includeNegotiations, false)
+    };
+
+    try 
+    {
+        const baseDB = dbService.getInstance();
+        const financialSRV = baseDB.getFinancialSRV();
+
+        if (!isContractor) 
+        {
+            if (!sessionClientID) { return response.status(401).json({ success: false, message: 'Authenticated client ID is missing.' }); }
+
+            const hasAccess = await baseDB.getProjectRequestSRV().canClientAccessRequest(requestID, sessionClientID);
+            if (!hasAccess) { return response.status(403).json({ success: false, message: "Access denied for this flooring request's quotes." }); }
+        }
+
+        const quotes = await financialSRV.getRequestQuoteDetails(requestID, cleanBatch, sectionFlags);
+        if (!quotes || quotes.length === 0) { return response.status(404).json({ success: false, message: 'Quotes are not found for this request.' }); }
+
+        return response.status(200).json({ success: true, batch: cleanBatch, data: quotes });
+    } 
+    catch (err) 
+    {
+        console.error('Error in POST /search/Quote/:batch:', err);
+        return response.status(500).json({ success: false, message: 'Failed to retrieve quote details.' });
+    }
+});
+
+/* EXAMPLE USE on the FRONTEND
+await fetch(`http://localhost:5050/search/Quotes/total`, {
+    method: "POST",
+    headers: {
+        "Content-Type": "application/json",
+        [SSID_USER_TOKEN]: token
+    },
+    body: JSON.stringify({
+        [FLOORING_REQUEST_TC.requestID]: requestID,
+    })
+});
+*/
+app.post('/search/Quotes/total', authenticateToken, async (request, response) => {
+    const sessionClientID = request.userNumericalID;
+    const requestID = request.body?.[FLOORING_REQUEST_TC.requestID] ?? request.body?.requestID ?? null;
+    const isContractor = request.role === ROLES.CONTRACTOR;
+
+    try
+    {
+        const baseDB = dbService.getInstance();
+        const financialSRV = baseDB.getFinancialSRV();
+
+        if (!isContractor) 
+        {
+            if (!sessionClientID) { return response.status(401).json({ success: false, message: 'Authenticated client ID is missing.' }); }
+
+            const hasAccess = await baseDB.getProjectRequestSRV().canClientAccessRequest(requestID, sessionClientID);
+            if (!hasAccess) { return response.status(403).json({ success: false, message: "Access denied for this flooring request's quote totals." }); }
+        }
+
+        const quotesTot = await financialSRV.getTotalRequestQuotes(requestID);
+        return response.status(200).json({ success: true, data: quotesTot });
+    }
+    catch (err) 
+    {
+        console.error('Error in POST /search/Quotes/total:', err);
+        return response.status(500).json({ success: false, message: 'Failed to retrieve quote totals.' });
+    }
+});
+
+/* EXAMPLE USE on the FRONTEND
+await fetch(`http://localhost:5050/search/Bills/${batch}`, {
+    method: "POST",
+    headers: {
+        "Content-Type": "application/json",
+        [SSID_USER_TOKEN]: token
+    },
+    body: JSON.stringify({
+        requestID,
+        overview: true,
+        items: true,
+        negotiations: false
+    })
+});
+*/
+app.post('/search/Bills/:batch', authenticateToken, async (request, response) => {
+    const sessionClientID = request.userNumericalID;
+    const requestID = request.body?.[FLOORING_REQUEST_TC.requestID] ?? request.body?.requestID ?? null;
+    const isContractor = request.role === ROLES.CONTRACTOR;
+    const cleanBatch = fixBatch(request.params.batch);
+
+    if (requestID === null || requestID === undefined || String(requestID).trim() === '') 
+    { return response.status(400).json({ success: false, message: 'Request ID is required to search for its bills.' }); }
+
+    const body = request.body ?? {};
+    const sectionFlags = 
+    {
+        overview: parseBooleanFlag(body.overview ?? body.includeOverview, true),
+        items: parseBooleanFlag(body.items ?? body.billItems ?? body.includeItems, true),
+        negotiations: parseBooleanFlag(body.negotiations ?? body.negotiation ?? body.includeNegotiations, false)
+    };
+
+    try 
+    {
+        const baseDB = dbService.getInstance();
+        const financialSRV = baseDB.getFinancialSRV();
+
+        if (!isContractor) 
+        {
+            if (!sessionClientID) { return response.status(401).json({ success: false, message: 'Authenticated client ID is missing.' }); }
+
+            const hasAccess = await baseDB.getProjectRequestSRV().canClientAccessRequest(requestID, sessionClientID);
+            if (!hasAccess) { return response.status(403).json({ success: false, message: "Access denied for this flooring request's quotes." }); }
+        }
+
+        const bills = await financialSRV.getRequestQuoteDetails(requestID, cleanBatch, sectionFlags);
+        if (!bills || bills.length === 0) { return response.status(404).json({ success: false, message: 'Quotes are not found for this request.' }); }
+
+        return response.status(200).json({ success: true, batch: cleanBatch, data: bills });
+    } 
+    catch (err) 
+    {
+        console.error('Error in POST /search/Quote/:batch:', err);
+        return response.status(500).json({ success: false, message: 'Failed to retrieve quote details.' });
+    }
+});
+
+/* EXAMPLE USE on the FRONTEND
+await fetch(`http://localhost:5050/search/Quotes/total`, {
+    method: "POST",
+    headers: {
+        "Content-Type": "application/json",
+        [SSID_USER_TOKEN]: token
+    },
+    body: JSON.stringify({
+        [FLOORING_REQUEST_TC.requestID]: requestID,
+    })
+});
+*/
+app.post('/search/Bills/total', authenticateToken, async (request, response) => {
+    const sessionClientID = request.userNumericalID;
+    const requestID = request.body?.[FLOORING_REQUEST_TC.requestID] ?? request.body?.requestID ?? null;
+    const isContractor = request.role === ROLES.CONTRACTOR;
+
+    try
+    {
+        const baseDB = dbService.getInstance();
+        const financialSRV = baseDB.getFinancialSRV();
+
+        if (!isContractor) 
+        {
+            if (!sessionClientID) { return response.status(401).json({ success: false, message: 'Authenticated client ID is missing.' }); }
+
+            const hasAccess = await baseDB.getProjectRequestSRV().canClientAccessRequest(requestID, sessionClientID);
+            if (!hasAccess) { return response.status(403).json({ success: false, message: "Access denied for this flooring request's quote totals." }); }
+        }
+
+        const quotesTot = await financialSRV.getTotalRequestQuotes(requestID);
+        return response.status(200).json({ success: true, data: quotesTot });
+    }
+    catch (err) 
+    {
+        console.error('Error in POST /search/Quotes/total:', err);
+        return response.status(500).json({ success: false, message: 'Failed to retrieve quote totals.' });
     }
 });
 

@@ -1,6 +1,30 @@
 export const tableLimit = 25;
+export const quoteBillBatchQuantity = 10;
+export const MAX_QUOTE_BILL_BATCHES = 10;
+export const quoteBillBatchLimit = MAX_QUOTE_BILL_BATCHES * quoteBillBatchQuantity; // 100 max across 10 batches of 10
+
 export const userID_alias = "email"; // Used in the frontend and backend, this indicates the user ID
 export function fixPage(page) { return Math.max(1, parseInt(page, 10) || 1); }
+export function fixBatch(batch)
+{
+    const normalized = typeof fixPage === "function" ? fixPage(batch) : batch;
+    const parsed = sanitizeInteger(normalized, true);
+
+    if (!parsed || parsed < 1) return 1;
+    if (parsed > MAX_QUOTE_BILL_BATCHES) return MAX_QUOTE_BILL_BATCHES;
+    return parsed;
+}
+
+export function parseBooleanFlag(value, defaultValue) 
+{
+    if (typeof value === "boolean") return value;
+    if (typeof value === "string") {
+        const lower = value.trim().toLowerCase();
+        if (lower === "true") return true;
+        if (lower === "false") return false;
+    }
+    return defaultValue;
+}
 
 // Not to be used on text box entries
 export function sanitizeString(val, limit) 

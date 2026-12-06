@@ -194,7 +194,7 @@ export default class ProjectRequestService
         return this.runQuery(sql, queryParams);
     }
 
-    async getFlooringRequest(requestID)
+    async getFlooringRequest(requestID, clientID)
     {
         const REQUEST_TC = ProjectRequestService.FLOORING_REQUEST_SRV_TC;   const REQUEST_TN = ProjectRequestService.FLOORING_REQUEST_SRV_TN;
         /*
@@ -207,6 +207,15 @@ export default class ProjectRequestService
 
         const cleanRequestID = requestID != null && String(requestID).trim() !== "" ? sanitizeInteger(requestID, true): null;
         if (!cleanRequestID) { return []; }
+
+        if (clientID != null && String(clientID).trim() !== "") 
+        {
+            const cleanClientID = sanitizeInteger(clientID, true);
+            if (!cleanClientID) return null;
+
+            const hasAccess = await this.canClientAccessRequest(cleanRequestID, cleanClientID);
+            if (!hasAccess) return null;
+        }
 
         const queryParams = [cleanRequestID];
         const sql = `SELECT * FROM ${REQUEST_TN} r WHERE ${REQUEST_TC.requestID} = ?`
