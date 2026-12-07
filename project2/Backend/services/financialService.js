@@ -18,6 +18,7 @@ export default class FinancialService
     static ALLOWED_QUOTES_UPDATE_SET = (() => {
         const updateSet = new Set(this.ALLOWED_QUOTES_COLUMNS_SET);
         updateSet.delete(this.QUOTE_SRV_TC.quoteID);
+        updateSet.delete(this.QUOTE_SRV_TC.requestID);
         return updateSet;
     })();
 
@@ -28,7 +29,7 @@ export default class FinancialService
         const updateSet = new Set(this.ALLOWED_QUOTE_ITEMS_COLUMNS_SET);
         // Composite key (quoteID, lineNumber) and STORED generated columns are not directly updatable
         updateSet.delete(this.QUOTE_ITEM_SRV_TC.quoteID);
-        // updateSet.delete(this.QUOTE_ITEM_SRV_TC.lineNumber);
+        updateSet.delete(this.QUOTE_ITEM_SRV_TC.lineNumber);
         updateSet.delete(this.QUOTE_ITEM_SRV_TC.quantity);
         updateSet.delete(this.QUOTE_ITEM_SRV_TC.lineTotal);
         return updateSet;
@@ -133,7 +134,7 @@ export default class FinancialService
         [FinancialService.QUOTE_ITEM_SRV_TC.description, (val) => this.#transformQuoteItemDescription(val)],
         [FinancialService.QUOTE_ITEM_SRV_TC.baseQuantity, (val) => sanitizeDecimal(val, true)],        
         [FinancialService.QUOTE_ITEM_SRV_TC.unitPrice, (val) => sanitizeDecimal(val, false)],
-        [FinancialService.QUOTE_ITEM_SRV_TC.wastePct, (val) => sanitizeDecimal(val, true)]
+        [FinancialService.QUOTE_ITEM_SRV_TC.wastePct, (val) => this.#transformWastePct(val)]
     ]);
 
     static quoteItemTypes = new Set(['material', 'removal', 'labor', 'underlayment', 'trim', 'stairs', 'delivery', 'charge', 'discount']);
@@ -160,9 +161,316 @@ export default class FinancialService
         return sanitizeInteger(val, true);
     }
 
+    #transformWastePct(val)
+    {
+        val = sanitizeDecimal(val, true);
+        if (Number.isFinite(val))
+        { val = val <= 100 ? val: 100.00; }
+        
+        return val
+    }
+
     // #endregion
 
     // #region OPERATIONAL FUNCTIONS
+
+    // #region UPDATE
+    
+    // The server.js takes an input of the request ID and then can check if the quote is associated.
+    /** Updates a quote if it is last in its request's quote chain (by createdAt, tie-broken by quoteID).
+     * If the quote status is not 'pending', only status updates are permitted.
+     * @param {Object} [data={}]
+     * @param {number|string} quoteID
+     * @param {number|string} requestID
+     * @returns {Promise<Object|boolean>}
+     */
+    async updateQuote(data = {}, quoteID, requestID) 
+    {
+        const Q_TN = FinancialService.QUOTE_SRV_TN; const Q_TC = FinancialService.QUOTE_SRV_TC;
+
+        const cleanQuoteID = sanitizeInteger(quoteID, true);
+        const cleanRequestID = sanitizeInteger(requestID, true);
+        if (!cleanQuoteID || !cleanRequestID || !data || typeof data !== "object") { return false; }
+
+        const createdAtCol = Q_TC.createdAt;
+
+        // Fetch current quote's status and createdAt scoped to quoteID and requestID
+        const currentQuoteSql = `SELECT ${Q_TC.status}, ${createdAtCol} FROM ${Q_TN} WHERE ${Q_TC.quoteID} = ? AND ${Q_TC.requestID} = ? LIMIT 1`;
+        const currentRows = await this.runQuery(currentQuoteSql, [cleanQuoteID, cleanRequestID]);
+        if (!Array.isArray(currentRows) || currentRows.length === 0) { return false; }
+
+        const currentStatus = String(currentRows[0]?.[Q_TC.status] ?? "").toLowerCase();
+        const currentCreatedAt = currentRows[0]?.[createdAtCol];
+        const isPending = currentStatus === "pending";
+
+        // Ensure no later quote exists in this request's chain (by createdAt, then quoteID)
+        const isQuoteLast = await this.isQuoteLast(cleanQuoteID, cleanRequestID, currentCreatedAt);
+        if (isQuoteLast === false) { return false; }
+
+        const setClauses = [];
+        const queryParams = [];
+
+        for (const [key, value] of Object.entries(data)) 
+        {
+            if (!FinancialService.ALLOWED_QUOTES_UPDATE_SET.has(key)) continue;
+
+            // If not pending, allow updating only the status column
+            if (!isPending && key !== Q_TC.status) continue;
+
+            const transform = this.#transformersQuotesMap?.get(key);
+            const processedValue = typeof transform === "function" ? transform(value) : value;
+
+            if (processedValue !== undefined) { setClauses.push(`${key} = ?`); queryParams.push(processedValue); }
+        }
+
+        if (setClauses.length === 0) return false;
+
+        // PENDING: Create a new version of a quote (auto incremented quote ID) with new details, alongside associated quoteLines, preserving the old quote
+        // Except on notes edits, this should be mutable without triggering new creations
+
+        queryParams.push(cleanQuoteID, cleanRequestID);
+        const sql = `UPDATE ${Q_TN} SET ${setClauses.join(", ")} WHERE ${Q_TC.quoteID} = ? AND ${Q_TC.requestID} = ?`;
+        const queryResults = await this.runQuery(sql, queryParams);
+
+        return queryResults;
+    }
+
+    /** Updates a quote line item if its parent quote is 'pending' and last in its request chain.
+     * @param {Object} [data={}]
+     * @param {number|string} quoteID
+     * @param {number|string} requestID
+     * @param {number|string} lineNumber
+     * @returns {Promise<Object|boolean>}
+     */
+    async updateQuoteItems(data = {}, quoteID, requestID, lineNumber)
+    {
+        const Q_TN = FinancialService.QUOTE_SRV_TN; const Q_TC = FinancialService.QUOTE_SRV_TC;
+        const QI_TN = FinancialService.QUOTE_ITEM_SRV_TN; const QI_TC = FinancialService.QUOTE_ITEM_SRV_TC;
+
+        const cleanQuoteID = sanitizeInteger(quoteID, true);
+        const cleanRequestID = sanitizeInteger(requestID, true);
+        const cleanLineNumber = sanitizeInteger(lineNumber, true);
+        
+        // Fetch current quote's status and createdAt scoped to quoteID and requestID
+        const createdAtCol = Q_TC.createdAt;
+        const currentQuoteSql = `SELECT ${Q_TC.status}, ${createdAtCol} FROM ${Q_TN} WHERE ${Q_TC.quoteID} = ? AND ${Q_TC.requestID} = ? LIMIT 1`;
+        const currentRows = await this.runQuery(currentQuoteSql, [cleanQuoteID, cleanRequestID]);
+        if (!Array.isArray(currentRows) || currentRows.length === 0) { return false; }
+
+        const currentStatus = String(currentRows[0]?.[Q_TC.status] ?? "").toLowerCase();
+        const currentCreatedAt = currentRows[0]?.[createdAtCol];
+        const isPending = currentStatus === "pending";
+        if (isPending === false) { return false; }
+
+        // Ensure no later quote exists in this request's chain (by createdAt, then quoteID)
+        const isQuoteLast = await this.isQuoteLast(cleanQuoteID, cleanRequestID, currentCreatedAt);
+        if (isQuoteLast === false) { return false; }
+
+        const itemQuoteCol = QI_TC.quoteID;
+        const itemLineCol = QI_TC.lineNumber;
+
+        // Fetch current line item so we can validate effective constraint rules across partial updates
+        const existingItemSql = `SELECT * FROM ${QI_TN} WHERE ${itemQuoteCol} = ? AND ${itemLineCol} = ? LIMIT 1`;
+        const existingRows = await this.runQuery(existingItemSql, [cleanQuoteID, cleanLineNumber]);
+        if (!Array.isArray(existingRows) || existingRows.length === 0) { return false; }
+
+        const existingItem = existingRows[0];
+        const nextState = { ...existingItem };
+
+        const setClauses = []; const queryParams = [];
+
+        for (const [key, value] of Object.entries(data)) 
+        {
+            if (!FinancialService.ALLOWED_QUOTE_ITEMS_UPDATE_SET.has(key)) continue;
+
+            const transform = this.#transformersQuoteItemsMap?.get(key);
+            const processedValue = typeof transform === "function" ? transform(value): value;
+
+            if (processedValue !== undefined) 
+            {
+                setClauses.push(`${key} = ?`);
+                queryParams.push(processedValue);
+                nextState[key] = processedValue;
+            }
+        }
+
+        if (setClauses.length === 0) return false;
+
+        // Validate effective QuoteItem constraints before hitting MySQL
+        const effItemType = String(nextState.itemType ?? "").toLowerCase();
+        const effUnitPrice = Number(nextState.unitPrice);
+        const effProductID = nextState.productID;
+
+        if (!Number.isFinite(effUnitPrice)) return false;
+        if (effItemType === "material" && (effProductID === null || effProductID === undefined || effProductID === "")) { return false; }
+        if (effItemType === "discount" && effUnitPrice > 0) return false;
+        if (effItemType !== "discount" && effUnitPrice < 0) return false;
+
+        // PENDING: Create a new version of a quote (auto incremented quote ID) with new details, alongside associated quoteLines, preserving the old quote
+
+
+        queryParams.push(cleanQuoteID, cleanLineNumber);
+        const sql = `UPDATE ${QI_TN} SET ${setClauses.join(", ")} WHERE ${itemQuoteCol} = ? AND ${itemLineCol} = ?`;
+
+        return await this.runQuery(sql, queryParams);
+    }
+    /** Validates all target line numbers exist for the quote, then updates each quote line item inside a transaction if the parent quote is 'pending' and last in its request chain.
+     * @param {Record<string|number, Record<string, unknown>>} lineItemsData Object keyed by lineNumber
+     * @param {number|string} quoteID
+     * @param {number|string} requestID
+     * @returns {Promise<{ success: boolean, updatedCount?: number, results?: Object[] }|boolean>}
+     */
+    async updateQuoteItems(lineItemsData, quoteID, requestID) 
+    {
+        const Q_TN = FinancialService.QUOTE_SRV_TN;         const Q_TC = FinancialService.QUOTE_SRV_TC;
+        const QI_TN = FinancialService.QUOTE_ITEM_SRV_TN;   const QI_TC = FinancialService.QUOTE_ITEM_SRV_TC;
+
+        const cleanQuoteID = sanitizeInteger(quoteID, true);
+        const cleanRequestID = sanitizeInteger(requestID, true);
+        if (!cleanQuoteID || !cleanRequestID || !lineItemsData || typeof lineItemsData !== "object" || Array.isArray(lineItemsData)) { return false; }
+
+        // 1. Fetch current quote's status and createdAt scoped to quoteID and requestID
+        const createdAtCol = Q_TC.createdAt;
+        const quoteIDCol = Q_TC.quoteID;
+        const requestIDCol = Q_TC.requestID;
+        const statusCol = Q_TC.status;
+
+        const currentQuoteSql = `SELECT ${statusCol}, ${createdAtCol} FROM ${Q_TN} WHERE ${quoteIDCol} = ? AND ${requestIDCol} = ? LIMIT 1`;
+        const currentRows = await this.runQuery(currentQuoteSql, [cleanQuoteID, cleanRequestID]);
+        if (!Array.isArray(currentRows) || currentRows.length === 0) { return false; }
+
+        const currentStatus = String(currentRows[0]?.[statusCol] ?? "").toLowerCase();
+        const currentCreatedAt = currentRows[0]?.[createdAtCol];
+        if (currentStatus !== "pending") { return false; }
+
+        // 2. Ensure no later quote exists in this request's chain (by createdAt, then quoteID)
+        const isLast = await this.isQuoteLast(cleanQuoteID, cleanRequestID, currentCreatedAt);
+        if (!isLast) { return false; }
+
+        const itemLineCol = QI_TC.lineNumber ?? "lineNumber";
+        const entries = [];
+        for (const [rawLine, itemChanges] of Object.entries(lineItemsData)) 
+        {
+            const cleanLine = sanitizeInteger(rawLine, true);
+            if (!cleanLine || !itemChanges || typeof itemChanges !== "object" || Array.isArray(itemChanges)) { return false; }
+
+            const changes = { ...itemChanges };
+            delete changes[itemLineCol];
+            delete changes[QI_TC.quoteID];
+            entries.push({ [itemLineCol]: cleanLine, changes });
+        }
+
+        if (entries.length === 0) return false;
+
+        // 3. Validate that ALL sent lineNumbers exist for this quoteID; abort if even one is missing
+        const itemQuoteCol = QI_TC.quoteID ?? "quoteID";
+        const uniqueLineNumbers = Array.from(new Set(entries.map((e) => e.lineNumber)));
+        const placeholders = uniqueLineNumbers.map(() => "?").join(", ");
+        
+        const existingItemsSql = `SELECT * FROM ${QI_TN} WHERE ${itemQuoteCol} = ? AND ${itemLineCol} IN (${placeholders})`;
+        const existingRows = await this.runQuery(existingItemsSql, [cleanQuoteID, ...uniqueLineNumbers]);
+        if (!Array.isArray(existingRows) || existingRows.length !== uniqueLineNumbers.length) { return false; }
+
+        const existingByLine = new Map();
+        for (const row of existingRows)
+        {
+            const ln = row?.[itemLineCol];
+            if (ln) existingByLine.set(ln, row);
+        }
+
+        for (const ln of uniqueLineNumbers)
+        { if (!existingByLine.has(ln)) return false; }
+
+        // 4. Build and validate every line item's update before starting the transaction
+        const preparedUpdates = [];
+        for (const { lineNumber: ln, changes } of entries) 
+        {
+            const existingItem = existingByLine.get(ln);
+            const nextState = { ...existingItem };
+            
+            const setClauses = []; const queryParams = [];
+
+            for (const [key, value] of Object.entries(changes))
+            {
+                if (!FinancialService.ALLOWED_QUOTE_ITEMS_UPDATE_SET.has(key)) continue;
+
+                const transform = this.#transformersQuoteItemsMap?.get(key);
+                const processedValue = typeof transform === "function" ? transform(value) : value;
+
+                if (processedValue !== undefined) 
+                {
+                    setClauses.push(`${key} = ?`);
+                    queryParams.push(processedValue);
+                    nextState[key] = processedValue;
+                }
+            }
+
+            if (setClauses.length === 0) return false;
+
+            const effItemType = String(nextState.itemType ?? "").toLowerCase();
+            const effBaseQty = Number(nextState.baseQuantity);
+            const effWastePct = Number(nextState.wastePct);
+            const effUnitPrice = Number(nextState.unitPrice);
+            const effProductID = nextState.productID;
+
+            if (!Number.isFinite(effBaseQty) || effBaseQty <= 0) return false;
+            if (!Number.isFinite(effWastePct) || effWastePct < 0 || effWastePct > 100) return false;
+            if (!Number.isFinite(effUnitPrice)) return false;
+            if (effItemType === "material" && (effProductID == null || effProductID === "")) return false; 
+            if (effItemType === "discount" && effUnitPrice > 0) return false;
+            if (effItemType !== "discount" && effUnitPrice < 0) return false;
+
+            queryParams.push(cleanQuoteID, ln);
+            preparedUpdates.push({sql: `UPDATE ${QI_TN} SET ${setClauses.join(", ")} WHERE ${itemQuoteCol} = ? AND ${itemLineCol} = ?`, params: queryParams});
+        }
+
+        // 5. Execute all line item updates atomically inside a transaction
+        const conn = this.#connection;
+
+        try 
+        {
+            await conn.beginTransaction();
+            const results = [];
+
+            for (const stmt of preparedUpdates) 
+            {
+                const [res] = await conn.execute(stmt.sql, stmt.params);
+                results.push(res);
+            }
+
+            await conn.commit();
+            return { success: true, updatedCount: results.length, results };
+        } 
+        catch (err) 
+        {
+            try { await conn.rollback(); } 
+            catch (_) { /* Ignore rollback error so original failure is surfaced */ }
+            throw err;
+        }
+    }
+
+    async isQuoteLast(quoteID, requestID, createdAt)
+    {
+        const Q_TN = FinancialService.QUOTE_SRV_TN;     const Q_TC = FinancialService.QUOTE_SRV_TC;
+
+        // Ensure this quoteID is last in its chain for the given requestID; we can check also using the createdAt stamp but we auto increment the quoteID anyway
+        const laterQuotesSql = `SELECT 1 FROM ${Q_TN} WHERE ${Q_TC.requestID} = ? AND ${Q_TC.quoteID} <> ? AND ( ${Q_TC.createdAt} > ? OR (${Q_TC.createdAt} = ? AND ${Q_TC.quoteID} > ?) ) LIMIT 1`;
+        const laterQuotes = await this.runQuery(laterQuotesSql, [requestID, quoteID, createdAt, createdAt, quoteID]);
+        
+        return !(Array.isArray(laterQuotes) && laterQuotes.length > 0);
+    }
+
+    // #endregion
+    
+    /** When creating a quote, we should add in the necessary details */
+    async insertNewQuote(requestID, data = {})
+    {
+        const QUOTE_TC = FinancialService.QUOTE_SRV_TC; const QUOTE_TN = FinancialService.QUOTE_SRV_TN;
+
+        // Necessary columns: requestID, createdAt (not supplied by contractor), status (default pending), proposedStartDate
+    }
+
+    // #region GET QUOTE ITEMS & DETAILS
 
     /** Normalizes an array of raw quoteIDs into deduplicated positive integers.
      * @param {Array<number|string>} IDs
@@ -288,6 +596,8 @@ export default class FinancialService
         return Number.isFinite(total) ? total: 0;
     }
 
+    // #endregion GET QUOTE ITEMS & DETAILS
+
     // #endregion OPERATIONAL FUNCTIONS
 
     // #endregion QUOTE & QUOTE ITEMS TABLE
@@ -355,6 +665,92 @@ export default class FinancialService
     // #endregion HELPER UPDATE FUNCS
 
     // #region OPERATIONAL FUNCTIONS
+
+    // #region UPDATE
+
+    /** Updates an installation order if its parent quote is 'accepted', last in its request chain, and the resulting order fields satisfy `chk_order_dates` and `chk_order_completed`.
+     * @param {Record<string, unknown>} [data={}]
+     * @param {number|string} orderID
+     * @param {number|string} quoteID
+     * @param {number|string} requestID
+     * @returns {Promise<Object|boolean>}
+     */
+    async updateInstallationOrder(data = {}, orderID, quoteID, requestID) 
+    {
+        const Q_TN = FinancialService.QUOTE_SRV_TN;                 const Q_TC = FinancialService.QUOTE_SRV_TC;
+        const IO_TN = FinancialService.INSTALLATION_ORDER_SRV_TN;   const IO_TC = FinancialService.INSTALLATION_ORDER_SRV_TC;
+
+        const cleanOrderID = sanitizeInteger(orderID, true);
+        const cleanQuoteID = sanitizeInteger(quoteID, true);
+        const cleanRequestID = sanitizeInteger(requestID, true);
+        if (!cleanOrderID || !cleanQuoteID || !cleanRequestID || !data || typeof data !== "object") { return false; }
+
+        const statusCol = Q_TC.status;
+        const createdAtCol = Q_TC.createdAt;
+
+        // 1. Fetch current quote's status and createdAt scoped to quoteID and requestID
+        const currentQuoteSql = `SELECT ${statusCol}, ${createdAtCol} FROM ${Q_TN} WHERE ${Q_TC.quoteID} = ? AND ${Q_TC.requestID} = ? LIMIT 1`;
+        const currentRows = await this.runQuery(currentQuoteSql, [cleanQuoteID, cleanRequestID]);
+        if (!Array.isArray(currentRows) || currentRows.length === 0) { return false; }
+
+        const currentStatus = String(currentRows[0]?.[statusCol] ?? "").toLowerCase();
+        const currentCreatedAt = currentRows[0]?.[createdAtCol];
+        if (currentStatus !== "accepted") { return false; }
+
+        // 2. Ensure no later quote exists in this request's chain (by createdAt, then quoteID); this check may not necessarily be needed but is for best
+        const isLast = await this.isQuoteLast(cleanQuoteID, cleanRequestID, currentCreatedAt);
+        if (!isLast) { return false; }
+
+        const orderIDCol = IO_TC.orderID ?? "orderID";
+        const orderQuoteCol = IO_TC.quoteID ?? "quoteID";
+
+        // 3. Verify the installation order exists and belongs to cleanQuoteID
+        const existingOrderSql = `SELECT * FROM ${IO_TN} WHERE ${orderIDCol} = ? AND ${orderQuoteCol} = ? LIMIT 1`;
+        const existingOrderRows = await this.runQuery(existingOrderSql, [cleanOrderID, cleanQuoteID]);
+        if (!Array.isArray(existingOrderRows) || existingOrderRows.length === 0) { return false; }
+
+        const nextState = { ...existingOrderRows[0] };
+        const setClauses = []; const queryParams = [];
+
+        for (const [key, value] of Object.entries(data)) 
+        {
+            if (!FinancialService.ALLOWED_INSTALLATION_ORDER_UPDATE_SET?.has(key)) continue;
+
+            const transform = this.#transformersInstallationOrderMap?.get(key);
+            const processedValue = typeof transform === "function" ? transform(value): value;
+
+            if (processedValue !== undefined) 
+            {
+                setClauses.push(`${key} = ?`);
+                queryParams.push(processedValue);
+                nextState[key] = processedValue;
+            }
+        }
+
+        if (setClauses.length === 0) return false;
+
+        // 4. Validate effective constraints across partial updates
+        const effInstallDate = nextState[IO_TC.actualInstallationDate] ?? null;
+        const effCompletionDate = nextState[IO_TC.completionDate] ?? null;
+        const effOrderStatus = String(nextState[IO_TC.status] ?? "").toLowerCase();
+
+        if (effOrderStatus === "completed" && !effCompletionDate) { return false; }
+
+        if (effInstallDate && effCompletionDate) 
+        {
+            const startTime = new Date(effInstallDate).getTime();
+            const endTime = new Date(effCompletionDate).getTime();
+            if (Number.isNaN(startTime) || Number.isNaN(endTime) || endTime < startTime) { return false; }
+        }
+
+        // No requirement for version history for orders to be preserved, there can be at most one anyway
+        queryParams.push(cleanOrderID, cleanQuoteID);
+        const updateSql = `UPDATE ${IO_TN} SET ${setClauses.join(", ")} WHERE ${orderIDCol} = ? AND ${orderQuoteCol} = ?`;
+        
+        return await this.runQuery(updateSql, queryParams);
+    }
+
+    // #endregion
 
     /** Returns associated installation orders keyed by quoteID for the given quoteIDs.
      * @param {Array<number|string>} quoteIDs
@@ -505,6 +901,118 @@ export default class FinancialService
     // #endregion HELPER UPDATE FUNCS
 
     // #region OPERATIONAL FUNCTIONS
+
+    // #region UPDATE
+
+    /** Updates a bill if its installation order exists and is 'completed',  and the bill is last in its chain. If prior bills exist in the chain, only status updates are permitted.
+     * @param {Record<string, unknown>} [data={}]
+     * @param {number|string} billID
+     * @param {number|string} orderID
+     * @param {number|string} requestID
+     * @returns {Promise<Object|boolean>}
+     */
+    async updateBill(data = {}, billID, orderID, requestID) 
+    {
+        const Q_TN = FinancialService.QUOTE_SRV_TN;                 const Q_TC = FinancialService.QUOTE_SRV_TC;
+        const IO_TN = FinancialService.INSTALLATION_ORDER_SRV_TN;   const IO_TC = FinancialService.INSTALLATION_ORDER_SRV_TC;
+        const B_TN = FinancialService.BILL_SRV_TN;                  const B_TC = FinancialService.BILL_SRV_TC;
+
+        const cleanBillID = sanitizeInteger(billID, true);
+        const cleanOrderID = sanitizeInteger(orderID, true);
+        const cleanRequestID = sanitizeInteger(requestID, true);
+        if (!cleanBillID || !cleanOrderID || !cleanRequestID || !data || typeof data !== "object") { return false; }
+
+        // 1. Verify installation order exists, belongs to cleanRequestID, and is 'completed'
+        const orderSql = `SELECT io.${IO_TC.status} AS orderStatus FROM ${IO_TN} io
+            INNER JOIN ${Q_TN} q ON io.${IO_TC.quoteID} = q.${Q_TC.quoteID}
+            WHERE io.${IO_TC.orderID} = ? AND q.${Q_TC.requestID} = ? 
+            LIMIT 1
+        `;
+        const orderRows = await this.runQuery(orderSql, [cleanOrderID, cleanRequestID]);
+        if (!Array.isArray(orderRows) || orderRows.length === 0) { return false; }
+
+        const orderStatus = String(orderRows[0]?.orderStatus ?? "").toLowerCase();
+        if (orderStatus !== "completed") { return false; }
+
+        const billIDCol = B_TC.billID;
+        const billOrderCol = B_TC.orderID;
+        const billStatusCol = B_TC.status;
+        const billTimeCol = B_TC.generatedAt;
+
+        // 2. Fetch target bill scoped to billID and orderID
+        const billSql = `SELECT ${billIDCol}, ${billOrderCol}, ${billStatusCol}, ${billTimeCol} 
+            FROM ${B_TN} WHERE ${billIDCol} = ? AND ${billOrderCol} = ? LIMIT 1
+        `;
+        
+        const billRows = await this.runQuery(billSql, [cleanBillID, cleanOrderID]);
+        if (!Array.isArray(billRows) || billRows.length === 0) { return false; }
+
+        const billTimestamp = billRows[0]?.[billTimeCol];
+
+        // 3. Ensure this bill is last in its chain
+        const { last, prior } = await this.getBillChainPosition(cleanBillID, cleanOrderID, billTimestamp);
+        if (!last) { return false; }
+        const allowAllAllowedFields = !prior;
+
+        const setClauses = []; const queryParams = [];
+
+        for (const [key, value] of Object.entries(data)) 
+        {
+            if (!FinancialService.ALLOWED_BILLS_UPDATE_SET?.has(key)) continue;
+            if (!allowAllAllowedFields && key !== billStatusCol) continue;
+
+            const transform = this.#transformersBillsMap?.get(key);
+            const processedValue = typeof transform === "function" ? transform(value) : value;
+
+            if (processedValue !== undefined) { setClauses.push(`${key} = ?`); queryParams.push(processedValue); }
+        }
+
+        if (setClauses.length === 0) return false;
+
+        // PENDING: Version history perservation
+
+        queryParams.push(cleanBillID, cleanOrderID);
+        const updateSql = `UPDATE ${B_TN} SET ${setClauses.join(", ")} WHERE ${billIDCol} = ? AND ${billOrderCol} = ?`;
+
+        return await this.runQuery(updateSql, queryParams);
+    }
+
+
+    /** Determines whether a bill is last in its chain (`last`) and whether any prior bills exist earlier in its chain (`prior`) for the given order (ordered by timestamp, tie-broken by billID).
+     * @param {number|string} billID
+     * @param {number|string} orderID
+     * @param {string|Date} timestampVal
+     * @returns {Promise<{ last: boolean, prior: boolean }>}
+     */
+    async getBillChainPosition(billID, orderID, timestampVal) 
+    {
+        const B_TN = FinancialService.BILL_SRV_TN; const B_TC = FinancialService.BILL_SRV_TC;
+
+        const cleanBillID = sanitizeInteger(billID, true);
+        const cleanOrderID = sanitizeInteger(orderID, true);
+        if (!cleanBillID || !cleanOrderID || timestampVal == null) { return { last: false, prior: false }; }
+
+        const billIDCol = B_TC.billID ?? "billID";
+        const timeCol = B_TC.generatedAt ?? B_TC.createdAt ?? "generatedAt";
+
+        const sql = `SELECT 
+            MAX(CASE WHEN ${timeCol} > ? OR (${timeCol} = ? AND ${billIDCol} > ?) THEN 1 ELSE 0 END) AS hasLater,
+            MAX(CASE WHEN ${timeCol} < ? OR (${timeCol} = ? AND ${billIDCol} < ?) THEN 1 ELSE 0 END) AS hasPrior
+            FROM ${B_TN} WHERE ${B_TC.orderID} = ? AND ${billIDCol} <> ?
+        `;
+
+        const rows = await this.runQuery(sql, [timestampVal, timestampVal, cleanBillID, timestampVal, timestampVal, cleanBillID, cleanOrderID, cleanBillID]);
+        const row = rows?.[0] ?? {};
+        const hasLater = Number(row.hasLater ?? 0) === 1;
+        const hasPrior = Number(row.hasPrior ?? 0) === 1;
+
+        return {
+            last: !hasLater,
+            prior: hasPrior
+        };
+    }
+
+    // #endregion
 
     /** Returns bill line items grouped by billID for the given billIDs.
      * @param {Array<number|string>} billIDs

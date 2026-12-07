@@ -184,45 +184,45 @@
             <div id="overall-project-details" class="sub-card">
                 <h4>Overall Project Details</h4>
                 <div id="project-detail-grid" class="detail-grid">
-                    <div class="detail-field">
+                    <div class="detail-field"> <!-- Disabled here means we get the information and it is set directly -->
                         <span class="detail-label">Request ID:</span>
-                        <span id="req-detail-id" disabled>—</span> <!-- Disabled here means we get the information and it is set directly -->
+                        <span id="req-detail-id" disabled>—</span> 
                     </div>
-                    <div class="detail-field">
+                    <div class="detail-field"> <!-- Disabled here means we get the information and it is set directly -->
                         <span class="detail-label">Client ID:</span>
-                        <span id="req-detail-client-id" disabled>—</span> <!-- Disabled here means we get the information and it is set directly -->
+                        <span id="req-detail-client-id" disabled>—</span> 
                     </div>
-                    <div class="detail-field">
+                    <div class="detail-field"> <!-- Disabled here means we get the information and it is set directly -->
                         <span class="detail-label">Service Address ID:</span>
-                        <span id="req-detail-address-id" disabled>—</span> <!-- Disabled here means we get the information and it is set directly -->
+                        <span id="req-detail-address-id" disabled>—</span> 
                     </div>
-                    <div class="detail-field">
+                    <div class="detail-field"> <!-- Disabled here means we get the information and it is set directly -->
                         <span class="detail-label">Submitted At:</span>
-                        <span id="req-detail-submitted-at" disabled>—</span> <!-- Disabled here means we get the information and it is set directly -->
+                        <span id="req-detail-submitted-at" disabled>—</span> 
                     </div>
-                    <div class="detail-field">
-                        <span class="detail-label">Preferred Start Date:</span>
-                        <span id="req-detail-start-date" disabled>—</span> <!-- Disabled here means that quotes handle this edit -->
+                    <div class="detail-field"> <!-- Editable by Client -->
+                        <span class="detail-label">Client Preferred Start Date:</span>
+                        <input type="date" id="req-detail-start-date">
                     </div>
-                    <div class="detail-field">
-                        <span class="detail-label">Preferred End Date:</span>
-                        <span id="req-detail-end-date" disabled>—</span> <!-- Disabled here means that quotes handle this edit -->
+                    <div class="detail-field"> <!-- Editable by Client -->
+                        <span class="detail-label">Client Preferred End Date:</span>
+                        <input type="date" id="req-detail-end-date">
                     </div>
-                    <div class="detail-field">
+                    <div class="detail-field"> <!-- Editable by Client -->
                         <span class="detail-label">Proposed Budget:</span>
-                        <span id="req-detail-budget">—</span> <!-- Editable by Client -->
+                        <input type="number" min="0" id="req-detail-budget"> 
                     </div>
-                    <div class="detail-field">
+                    <div class="detail-field"> <!-- Disabled here means that quotes and bills tables handle this edit -->
                         <span class="detail-label">Status:</span>
-                        <span id="req-detail-status" disabled>—</span> <!-- Disabled here means that quotes and bills tables handle this edit -->
+                        <span id="req-detail-status" disabled>—</span> 
                     </div>
-                    <div class="detail-field full-width"> 
+                    <div class="detail-field full-width"> <!-- Editable by Client -->
                         <span class="detail-label">Notes / Instructions:</span>
-                        <textarea id="req-detail-notes"></textarea> <!-- Editable by Client -->
+                        <textarea id="req-detail-notes"></textarea> 
                     </div>
-                    <div id="rejection-reason-container" class="detail-field full-width" hidden>
+                    <div id="rejection-reason-container" class="detail-field full-width" hidden> <!-- Editable by Contractor -->
                         <span class="detail-label error-message">Rejection Reason:</span>
-                        <span id="req-detail-rejection-reason">—</span> <!-- Editable by Contractor -->
+                        <span id="req-detail-rejection-reason">—</span> 
                     </div>
                 </div>
             </div>
@@ -341,7 +341,6 @@
                             <option value="2">Batch 2</option>
                             <option value="3">Batch 3</option>
                             <option value="4">Batch 4</option>
-                            <option value="4">Batch 4</option>
                             <option value="5">Batch 5</option>
                             <option value="6">Batch 6</option>
                             <option value="7">Batch 7</option>
@@ -356,42 +355,49 @@
 
                 <!-- Static Uncollapsible Quote Details (Always Visible) -->
                 <div id="quote-static-details" class="sub-card">
-                    <h4>Quote Overview</h4>
+                    <div class="subsection-header">
+                        <h4>Quote Overview</h4>
+                        <button type="button" id="quote-overview-refresh-btn" class="btn-secondary" title="Refresh quote overview">&#x21bb;</button>
+                    </div>
+                    
                     <div id="quote-detail-grid" class="detail-grid">
-                        <div class="detail-field">
+                        <div class="detail-field"> <!-- Uneditable directly -->
                             <span class="detail-label">Quote ID:</span>
                             <span id="q-detail-id" disabled>—</span>
                         </div>
-                        <div class="detail-field">
+                        <div class="detail-field">  <!-- Uneditable directly -->
                             <span class="detail-label">Request ID:</span>
                             <span id="q-detail-request-id" disabled>—</span>
                         </div>
-                        <div class="detail-field">
+                        <div class="detail-field">  <!-- Uneditable directly -->
                             <span class="detail-label">Created At:</span>
                             <span id="q-detail-created-at" disabled>—</span>
                         </div>
-                        <div class="detail-field">
+                        <div class="detail-field">  <!-- Editable by contractor -->
                             <span class="detail-label">Status:</span>
                             <span id="q-detail-status">—</span>
                         </div>
-                        <div class="detail-field">
+                        <div class="detail-field"> <!-- Editable by contractor -->
                             <span class="detail-label">Proposed Start Date:</span>
-                            <span id="q-detail-start-date">—</span>
+                            <input type="date" id="q-detail-start-date">
                         </div>
-                        <div class="detail-field">
+                        <div class="detail-field"> <!-- Editable by contractor -->
                             <span class="detail-label">Proposed End Date:</span>
-                            <span id="q-detail-end-date">—</span>
+                            <input type="date" id="q-detail-end-date">
                         </div>
-                        <div class="detail-field full-width">
+                        <div class="detail-field full-width"> <!-- Editable by contractor -->
                             <span class="detail-label">Note / Special Instructions:</span>
                             <textarea id="q-detail-note">—</textarea>
                         </div>
                     </div>
                 </div>
 
-                <!-- Collapsible Quote Line Items -->
+                <!-- Collapsible Quote Line Items, contractor is able to edit and add, and after comitting, it gets saved -->
                 <details id="quote-items-collapsible" class="sub-card" open>
-                    <summary><strong>Quote Line Items</strong></summary>
+                    <summary class="subsection-header">
+                        <strong>Quote Line Items</strong>
+                        <button type="button" id="quote-items-refresh-btn" class="btn-secondary" title="Refresh quote line items" onclick="event.stopPropagation()">&#x21bb;</button>
+                    </summary>
                     <div id="quote-items-container" class="table-wrapper">
                         <p>No quote items loaded.</p>
                     </div>
@@ -400,19 +406,53 @@
                 <div id="quote-actions-panel"></div>
                 <p id="quotes-message" class="status-text" aria-live="polite"></p>
 
-                <!-- Associated Installation Order -->
+                <!-- Associated Installation Order, contractor is able to edit and add -->
                 <details id="installation-order-collapsible" class="sub-card" open>
-                    <summary><strong>Installation Order</strong></summary>
-                    <div id="installation-order-container">
-                        <p>No installation order for the selected quote.</p>
+                    <summary class="subsection-header">
+                        <strong>Installation Order</strong>
+                        <button type="button" id="installation-order-refresh-btn" class="btn-secondary" title="Refresh installation order" onclick="event.stopPropagation()">&#x21bb;</button>
+                    </summary>
+
+                    <div id="installation-order-container">                        
+                        <span class="detail-label">Order ID:</span>
+                        <span id="io-order-detail-id" disabled>—</span>
+
+                        <!--
+                        <span class="detail-label">Quote ID:</span>
+                        <span id="io-quote-detail-id" disabled>—</span>
+                        -->
+
+                        <div class="detail-field"> <!-- Editable by contractor -->
+                            <span class="detail-label">Actual Installation Date:</span>
+                            <input type="date" id="io-detail-start-date">
+                        </div>
+
+                        <div class="detail-field"> <!-- Editable by contractor -->
+                            <span class="detail-label">Actual Completion Date:</span>
+                            <input type="date" id="io-detail-completion-date">
+                        </div>
+
+                        <div class="detail-field">  <!-- Editable by contractor -->
+                            <span class="detail-label">Status:</span>
+                            <span id="io-detail-status">—</span>
+                        </div>
+                        
+                        <div class="detail-field full-width"> <!-- Editable by contractor -->
+                            <span class="detail-label">Completion Notes:</span>
+                            <textarea id="io-detail-completion-note">—</textarea>
+                        </div>
                     </div>
                     <div id="installation-order-actions"></div>
                     <p id="order-message" class="status-text" aria-live="polite"></p>
                 </details>
 
-                <!-- Collapsible & Paginated Quote Negotiation -->
+                <!-- Collapsible & Paginated Quote Negotiation, contractor and client can post, it always refreshes -->
                 <details id="quote-negotiation-collapsible" class="sub-card">
-                    <summary><strong>Quote Negotiation</strong></summary>
+                    <summary class="subsection-header">
+                        <strong>Quote Negotiation</strong>
+                        <button type="button" id="quote-negotiation-refresh-btn" class="btn-secondary" title="Refresh quote negotiation" onclick="event.stopPropagation()">&#x21bb;</button>
+                    </summary>
+
                     <div id="quote-negotiation-container">
                         <div class="quote-negotiation-thread"></div>
                         <nav class="pagination-bar quote-negotiation-pagination">
@@ -427,7 +467,7 @@
             </div>
 
             <!-- 2B. BILLS SUBSECTION -->
-            <div id="bills-subsection" class="sub-card" role="tabpanel" hidden>
+            <div id="bills-subsection" class="sub-card" role="tabpanel" >
                 <div class="subsection-header">
                     <div class="subsection-title-group">
                         <h3>Bills</h3>
@@ -444,7 +484,6 @@
                             <option value="2">Batch 2</option>
                             <option value="3">Batch 3</option>
                             <option value="4">Batch 4</option>
-                            <option value="4">Batch 4</option>
                             <option value="5">Batch 5</option>
                             <option value="6">Batch 6</option>
                             <option value="7">Batch 7</option>
@@ -459,7 +498,11 @@
 
                 <!-- Static Uncollapsible Bill Details (Always Visible) -->
                 <div id="bill-static-details" class="sub-card">
-                    <h4>Bill Overview</h4>
+                    <div class="subsection-header">
+                        <h4>Bill Overview</h4>
+                        <button type="button" id="bill-overview-refresh-btn" class="btn-secondary" title="Refresh bill overview">&#x21bb;</button>
+                    </div>
+                    
                     <div id="bill-detail-grid" class="detail-grid">
                         <div class="detail-field">
                             <span class="detail-label">Bill ID:</span>
@@ -469,20 +512,24 @@
                             <span class="detail-label">Order ID:</span>
                             <span id="b-detail-order-id" disabled>—</span>
                         </div>
-                        <div class="detail-field">
+                        <div class="detail-field"> <!-- Uneditable -->
                             <span class="detail-label">Generated At:</span>
                             <span id="b-detail-generated-at">—</span>
                         </div>
-                        <div class="detail-field">
+                        <div class="detail-field"> <!-- Editable by contractor -->
                             <span class="detail-label">Status:</span>
-                            <span id="b-detail-status">—</span>
+                            <input type="text" id="b-detail-status">
                         </div>
                     </div>
                 </div>
 
                 <!-- Collapsible Bill Line Items; editable by the contractor -->
                 <details id="bill-items-collapsible" class="sub-card" open>
-                    <summary><strong>Bill Line Items</strong></summary>
+                    <summary class="subsection-header">
+                        <strong>Bill Line Items</strong>
+                        <button type="button" id="bill-items-refresh-btn" class="btn-secondary" title="Refresh bill line items" aria-label="Refresh bill line items" onclick="event.stopPropagation()">&#x21bb;</button>
+                    </summary>
+
                     <div id="bill-items-container" class="table-wrapper">
                         <p>No bill items loaded.</p>
                     </div>
@@ -495,9 +542,14 @@
 
                 <!-- Associated Payment -->
                 <details id="bill-payment-collapsible" class="sub-card" open>
-                    <summary><strong>Associated Payment</strong></summary>
+                    <summary class="subsection-header">
+                        <strong>Associated Payment</strong>
+                        <button type="button" id="bill-payment-refresh-btn" class="btn-secondary" title="Refresh associated payment" aria-label="Refresh associated payment" onclick="event.stopPropagation()">&#x21bb;</button>
+                    </summary>
+                    
                     <div id="bill-payment-container">
-                        <p>No payment status available for the selected bill.</p>
+                        
+
                     </div>
                     <div id="bill-payment-actions"></div>
                     <p id="bill-payment-message" class="status-text" aria-live="polite"></p>
@@ -508,7 +560,11 @@
 
                 <!-- Collapsible & Paginated Bill Negotiation / Disputes -->
                 <details id="bill-negotiation-collapsible" class="sub-card">
-                    <summary><strong>Bill Negotiation / Disputes</strong></summary>
+                    <summary class="subsection-header">
+                        <strong>Bill Negotiation / Disputes</strong>
+                        <button type="button" id="bill-negotiation-refresh-btn" class="btn-secondary" title="Refresh bill negotiation" aria-label="Refresh bill negotiation" onclick="event.stopPropagation()">&#x21bb;</button>
+                    </summary>
+                    
                     <div id="bill-negotiation-container">
                         <div class="bill-negotiation-thread"></div>
                         <nav class="pagination-bar bill-negotiation-pagination" aria-label="Bill negotiation pagination">

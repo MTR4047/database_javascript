@@ -14,6 +14,20 @@ async function checkExistingSession() {
 const state = {
     [ADDRESS_TC.addressID]: null,
     [FLOORING_REQUEST_TC.requestID]: null,
+
+    quotes: {
+        currentBatch: 1,
+        index: 0,
+        items: [],
+        total: 0
+    },
+
+    bills: {
+        currentBatch: 1,
+        index: 0,
+        items: [],
+        total: 0
+    }
 }
 
 window.addEventListener("DOMContentLoaded", async () => {
@@ -195,13 +209,55 @@ function renderAddressDetails(addressData)
 
 // #endregion
 
-// #endregion FLOORING PROJECT DETAILS (URL PROVIDED)
+// #region QUOTES, NEGOTIATIONS, ORDERS,  BILLS
+
+const subsectionRefreshButtons = {
+    quoteOverview: document.getElementById("quote-overview-refresh-btn"),
+    quoteItems: document.getElementById("quote-items-refresh-btn"),
+    installationOrder: document.getElementById("installation-order-refresh-btn"),
+    quoteNegotiation: document.getElementById("quote-negotiation-refresh-btn"),
+    
+    billOverview: document.getElementById("bill-overview-refresh-btn"),
+    billItems: document.getElementById("bill-items-refresh-btn"),
+    billPayment: document.getElementById("bill-payment-refresh-btn"),
+    billNegotiation: document.getElementById("bill-negotiation-refresh-btn")
+};
+
+/** Wires each subsection refresh button to its corresponding loader function.
+ * Pass handlers when ready so individual sections can be refreshed selectively.
+ *
+ * @param {Record<keyof typeof subsectionRefreshButtons, (() => Promise<void>|void)|null|undefined>} handlers
+ */
+function bindSubsectionRefreshButtons(handlers = {}) 
+{
+    for (const [key, btn] of Object.entries(subsectionRefreshButtons)) {
+        if (!btn) continue;
+        btn.addEventListener("click", async (event) => {
+            event.preventDefault();
+            event.stopPropagation();
+
+            const handler = handlers[key];
+            if (typeof handler !== "function") return;
+
+            btn.disabled = true;
+            try {
+                await handler();
+            } finally {
+                btn.disabled = false;
+            }
+        });
+    }
+}
+
+// #endregion
+
+// #endregion FLOORING PROJECT DETAILS URL
 
 
 // #region FLOORING PROJECT DETAILS (URL NOT PROVIDED)
 
 
-// #endregion FLOORING PROJECT DETAILS (URL NOT PROVIDED)
+// #endregion FLOORING PROJECT DETAILS NO URL
 
 window.addEventListener("DOMContentLoaded", async () => {
     setBanner();

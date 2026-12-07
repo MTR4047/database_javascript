@@ -420,7 +420,7 @@ async function loadSecondaryAddresses(page = 1)
     updatePaginationUI("#secondary-addresses-pagination", state.secondaryPage, state.hasNextSecondaryPage);
 }
 
-async function sendUpdateDetails(section, updates, messageElementId) 
+async function sendClientUpdateDetails(section, updates, messageElementId) 
 {
     const token = sessionStorage.getItem(SSID_USER_TOKEN);
 
@@ -531,7 +531,7 @@ function bindProfileAndCardEvents()
             updates.newPassword = newPassword;
         }
 
-        const ok = await sendUpdateDetails("profile", updates, "profile-message");
+        const ok = await sendClientUpdateDetails("profile", updates, "profile-message");
         if (ok) {
             lockPasswordBox();
             if (document.getElementById("current-password-input")) {
@@ -565,7 +565,7 @@ function bindProfileAndCardEvents()
             updates[CLIENT_TC.cardCVV] = rawCvv;
         }
 
-        const ok = await sendUpdateDetails("payment", updates, "payment-message");
+        const ok = await sendClientUpdateDetails("payment", updates, "payment-message");
         if (ok) {
             await loadClientProfileSection();
         }
@@ -584,7 +584,7 @@ function bindProfileAndCardEvents()
             [ADDRESS_TC.postalCode]: document.getElementById("primary-postal")?.value.trim() || ""
         };
 
-        const ok = await sendUpdateDetails("primaryAddress", updates, "primary-address-message");
+        const ok = await sendClientUpdateDetails("primaryAddress", updates, "primary-address-message");
         if (ok) {
             await loadClientProfileSection();
         }

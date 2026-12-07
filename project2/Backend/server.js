@@ -756,7 +756,7 @@ async function deleteProductImage(imagePath)
 function requireContractor(request, response, next)
 {
     if (request.role === ROLES.CONTRACTOR) return next();
-    return response.status(403).json({ success: false, error: 'Only the contractor can manage flooring products.' });
+    return response.status(403).json({ success: false, error: 'Only the contractor can perform this action (manage flooring products, quotes, orders, bills).' });
 }
 
 /** Turns a database error into a message the page can show. */
@@ -1150,18 +1150,18 @@ app.post('/search/Quotes/total', authenticateToken, async (request, response) =>
     const requestID = request.body?.[FLOORING_REQUEST_TC.requestID] ?? request.body?.requestID ?? null;
     const isContractor = request.role === ROLES.CONTRACTOR;
 
+    if (!isContractor) 
+    {
+        if (!sessionClientID) { return response.status(401).json({ success: false, message: 'Authenticated client ID is missing.' }); }
+
+        const hasAccess = await baseDB.getProjectRequestSRV().canClientAccessRequest(requestID, sessionClientID);
+        if (!hasAccess) { return response.status(403).json({ success: false, message: "Access denied for this flooring request's quote totals." }); }
+    }
+
     try
     {
         const baseDB = dbService.getInstance();
-        const financialSRV = baseDB.getFinancialSRV();
-
-        if (!isContractor) 
-        {
-            if (!sessionClientID) { return response.status(401).json({ success: false, message: 'Authenticated client ID is missing.' }); }
-
-            const hasAccess = await baseDB.getProjectRequestSRV().canClientAccessRequest(requestID, sessionClientID);
-            if (!hasAccess) { return response.status(403).json({ success: false, message: "Access denied for this flooring request's quote totals." }); }
-        }
+        const financialSRV = baseDB.getFinancialSRV();        
 
         const quotesTot = await financialSRV.getTotalRequestQuotes(requestID);
         return response.status(200).json({ success: true, data: quotesTot });
@@ -1171,6 +1171,13 @@ app.post('/search/Quotes/total', authenticateToken, async (request, response) =>
         console.error('Error in POST /search/Quotes/total:', err);
         return response.status(500).json({ success: false, message: 'Failed to retrieve quote totals.' });
     }
+});
+
+app.post('/update/Quotes', authenticateToken, requireContractor, async (request, response) => {
+    // const sessionClientID = request.userNumericalID;
+    const requestID = request.body?.[FLOORING_REQUEST_TC.requestID] ?? request.body?.requestID ?? null;
+    
+
 });
 
 /* EXAMPLE USE on the FRONTEND
