@@ -190,6 +190,11 @@
                         <span class="detail-label">Submitted At:</span>
                         <span id="req-detail-submitted-at" disabled>—</span> 
                     </div>
+                    <div class="detail-field"> <!-- Disabled here means that quotes and bills tables handle this edit -->
+                        <span class="detail-label">Status:</span>
+                        <span id="req-detail-status" disabled>—</span> 
+                    </div>
+
                     <div class="detail-field"> <!-- Editable by Client -->
                         <span class="detail-label">Client Preferred Start Date:</span>
                         <input type="date" id="req-detail-start-date">
@@ -201,15 +206,12 @@
                     <div class="detail-field"> <!-- Editable by Client -->
                         <span class="detail-label">Proposed Budget:</span>
                         <input type="number" min="0" id="req-detail-budget"> 
-                    </div>
-                    <div class="detail-field"> <!-- Disabled here means that quotes and bills tables handle this edit -->
-                        <span class="detail-label">Status:</span>
-                        <span id="req-detail-status" disabled>—</span> 
-                    </div>
+                    </div>                    
                     <div class="detail-field full-width"> <!-- Editable by Client -->
                         <span class="detail-label">Notes / Instructions:</span>
                         <textarea id="req-detail-notes"></textarea> 
                     </div>
+
                     <div id="rejection-reason-container" class="detail-field full-width" hidden> <!-- Editable by Contractor -->
                         <span class="detail-label error-message">Rejection Reason:</span>
                         <span id="req-detail-rejection-reason">—</span> 
@@ -424,7 +426,9 @@
 
                         <div class="detail-field">  <!-- Editable by contractor -->
                             <span class="detail-label">Status:</span>
-                            <span id="io-detail-status">—</span>
+                            <select id="io-detail-status">
+                                <option value="none" selected>None</option>
+                            </select>
                         </div>
                         
                         <div class="detail-field full-width"> <!-- Editable by contractor -->
@@ -508,7 +512,9 @@
                         </div>
                         <div class="detail-field"> <!-- Editable by contractor -->
                             <span class="detail-label">Status:</span>
-                            <input type="text" id="b-detail-status">
+                            <select id="b-detail-status">
+                                <option value="none" selected>None</option>
+                            </select>
                         </div>
                     </div>
                 </div>
@@ -523,11 +529,13 @@
                     <div id="bill-items-container" class="table-wrapper">
                         <p>No bill items loaded.</p>
                     </div>
+                    <!-- No pagination, we should just be able to see all bill line items at once
                     <nav id="bill-items-pagination" class="pagination-bar" aria-label="Bill items pagination">
                         <button type="button" class="btn-secondary btn-prev" disabled>Previous</button>
                         <span class="page-indicator">Page 1</span>
                         <button type="button" class="btn-secondary btn-next" disabled>Next</button>
                     </nav>
+                    -->
                 </details>
 
                 <!-- Associated Payment -->

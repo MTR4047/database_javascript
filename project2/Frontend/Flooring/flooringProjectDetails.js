@@ -272,11 +272,9 @@ window.addEventListener("DOMContentLoaded", async () => {
         return;
     }
 
-    const newProjectSection = document.getElementById("new-project-section");
     const detailsSection = document.getElementById("address-room-photo-section");
     const financialSection = document.getElementById("financial-breakdown-section");
 
-    if (newProjectSection) newProjectSection.hidden = true;
     if (detailsSection) detailsSection.hidden = false;
     if (financialSection) financialSection.hidden = false;
 

@@ -1173,6 +1173,19 @@ app.post('/search/Quotes/total', authenticateToken, async (request, response) =>
     }
 });
 
+/* EXAMPLE USE on the FRONTEND
+await fetch(`http://localhost:5050/update/Quotes`, {
+    method: "POST",
+    headers: {
+        "Content-Type": "application/json",
+        [SSID_USER_TOKEN]: token
+    },
+    body: JSON.stringify({
+        requestID,
+        
+    })
+});
+*/
 app.post('/update/Quotes', authenticateToken, requireContractor, async (request, response) => {
     // const sessionClientID = request.userNumericalID;
     const requestID = request.body?.[FLOORING_REQUEST_TC.requestID] ?? request.body?.requestID ?? null;
