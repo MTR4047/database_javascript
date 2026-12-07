@@ -288,12 +288,14 @@ export default class ProjectRequestService
         return { room: { roomName, squareFootage, currentFlooringType, removalRequired, desiredProductID, desiredCategoryName, patternName } };
     }
 
+    
     /** Creates a flooring request with its rooms for one client, all in one transaction.
      * @param {number} clientID from the session (never from the form)
      * @param {Object} form { addressID } or { address: {street, city, state, postalCode} }, preferredStartDate,
      *   preferredEndDate (optional), proposedBudget, notes (optional), rooms: [ {...}, ... ] (at least one)
      * @returns {Promise<{ok: true, requestID: number} | {ok: false, status: number, errors: string[]}>}
      */
+    /*
     async createFlooringRequest(clientID, form = {})
     {
         const R = ProjectRequestService.FLOORING_REQUEST_SRV_TC; const RT = ProjectRequestService.FLOORING_REQUEST_SRV_TN;
@@ -305,8 +307,7 @@ export default class ProjectRequestService
 
         // 1. Request fields
         const startDate = ProjectRequestService.#toSqlDate(form[R.preferredStartDate]);
-        const endDate = (form[R.preferredEndDate] === undefined || form[R.preferredEndDate] === null || form[R.preferredEndDate] === '')
-            ? null : ProjectRequestService.#toSqlDate(form[R.preferredEndDate]);
+        const endDate = (form[R.preferredEndDate] === undefined || form[R.preferredEndDate] === null || form[R.preferredEndDate] === '') ? null : ProjectRequestService.#toSqlDate(form[R.preferredEndDate]);
         const budget = this.#transformersFlooringRequestMap.get(R.proposedBudget)(form[R.proposedBudget]);
         const notes = (form[R.notes] === undefined) ? null : this.#transformersFlooringRequestMap.get(R.notes)(form[R.notes]);
 
@@ -399,6 +400,117 @@ export default class ProjectRequestService
             // A product, category or pattern that doesn't exist fails the foreign keys
             if (/foreign key/i.test(String(err?.message)))
             { return { ok: false, status: 400, errors: ['One of the chosen products, categories or patterns does not exist.'] }; }
+            throw err;
+        }
+    }
+    */
+
+    /** Creates a flooring request for one client inside a transaction without inserting rooms (rooms and flooring products are managed on the project details view).
+     * @param {number} clientID from the session (never from the form)
+     * @param {Object} form { addressID } or { address: { street, city, state, postalCode } },
+     *   preferredStartDate, preferredEndDate (optional), proposedBudget, notes (optional)
+     * @returns {Promise<{ok: true, requestID: number} | {ok: false, status: number, errors: string[]}>}
+     */
+    async createFlooringRequest(clientID, form = {}) 
+    {
+        const R = ProjectRequestService.FLOORING_REQUEST_SRV_TC; const RT = ProjectRequestService.FLOORING_REQUEST_SRV_TN;
+        const errors = [];
+
+        const cleanClientID = sanitizeInteger(clientID, true);
+        if (typeof cleanClientID !== "number") 
+        { return { ok: false, status: 401, errors: ["You must be signed in as a client."] }; }
+
+        // 1. Request fields
+        const startDate = ProjectRequestService.#toSqlDate(form[R.preferredStartDate]);
+        const endDate = form[R.preferredEndDate] === undefined || form[R.preferredEndDate] === null || form[R.preferredEndDate] === "" ? null: ProjectRequestService.#toSqlDate(form[R.preferredEndDate]);
+        const budget = this.#transformersFlooringRequestMap.get(R.proposedBudget)(form[R.proposedBudget]);
+        const notes = form[R.notes] === undefined ? null: this.#transformersFlooringRequestMap.get(R.notes)(form[R.notes]);
+
+        if (!startDate) { errors.push(form[R.preferredStartDate] ? "The preferred start date is not a valid date.": "Enter a preferred start date."); }
+        if (endDate === undefined) errors.push("The preferred end date is not a valid date.");
+        if (startDate && endDate && endDate < startDate) { errors.push("The preferred end date cannot be before the start date."); }
+        if (budget === undefined) errors.push("Enter a budget greater than $0.");
+        if (notes === undefined) errors.push("Notes must be text.");
+
+        // 2. Address: an existing one the client may use, or a typed-in one (checked now, saved in the transaction)
+        const clientSRV = DbService.getInstance().getClientSRV();
+        const hasExistingAddress = form.addressID !== undefined && form.addressID !== null && form.addressID !== "";
+        let addressID = null;
+
+        if (hasExistingAddress) 
+        {
+            addressID = sanitizeInteger(form.addressID, true);
+            if (typeof addressID !== "number" || !(await clientSRV.canClientAccessAddress(addressID, cleanClientID))) 
+            { errors.push("Choose one of your own addresses, or enter a new one."); }
+        } 
+        else if (!form.address || typeof form.address !== "object") 
+        { errors.push("Choose a service address or enter a new one."); }
+
+        if (errors.length) return { ok: false, status: 400, errors };
+
+        // 3. Limits on open requests (an address shared by two clients counts both clients' requests)
+        const openStatuses = ProjectRequestService.OPEN_REQUEST_STATUSES;
+        const statusList = openStatuses.map(() => "?").join(", ");
+        const [clientCount] = await this.runQuery(
+            `SELECT COUNT(*) AS openCount FROM ${RT} WHERE ${R.clientID} = ? AND ${R.status} IN (${statusList})`,
+            [cleanClientID, ...openStatuses]
+        );
+
+        if (clientCount.openCount >= ProjectRequestService.MAX_OPEN_REQUESTS_PER_CLIENT) 
+        { return { ok: false, status: 409, errors: [ `You already have ${clientCount.openCount} open requests. Wait for some to finish, or cancel one first.` ] }; }
+
+        // 4. Save request (and new address if needed) inside a transaction
+        let inTransaction = false;
+        try {
+            await this.runQuery("BEGIN;");
+            inTransaction = true;
+
+            if (!hasExistingAddress) 
+            {
+                const a = form.address;
+                addressID = await clientSRV.findOrCreateAddress(a.street, a.city, a.state, a.postalCode);
+                if (!addressID) 
+                {
+                    await this.runQuery("ROLLBACK;");
+                    inTransaction = false;
+                    return { ok: false, status: 400, errors: [ "Check the address: street, city, a 2-letter US state and a postal code are required." ] };
+                }
+            }
+
+            const [addressCount] = await this.runQuery(
+                `SELECT COUNT(*) AS openCount FROM ${RT} WHERE ${R.serviceAddressID} = ? AND ${R.status} IN (${statusList})`,
+                [addressID, ...openStatuses]
+            );
+
+            if (addressCount.openCount >= ProjectRequestService.MAX_OPEN_REQUESTS_PER_ADDRESS) {
+                await this.runQuery("ROLLBACK;");
+                inTransaction = false;
+                return {
+                    ok: false,
+                    status: 409,
+                    errors: [`This address already has ${addressCount.openCount} open requests.`]
+                };
+            }
+
+            const requestResult = await this.runQuery(
+                `INSERT INTO ${RT} (${R.clientID}, ${R.serviceAddressID}, ${R.preferredStartDate}, ${R.preferredEndDate}, ${R.proposedBudget}, ${R.notes})
+                VALUES (?, ?, ?, ?, ?, ?)`,
+                [cleanClientID, addressID, startDate, endDate, budget, notes]
+            );
+
+            const requestID = requestResult.insertId;
+
+            await this.runQuery("COMMIT;"); inTransaction = false;
+
+            return { ok: true, requestID };
+        } 
+        catch (err)
+        {
+            if (inTransaction) 
+            {
+                try { await this.runQuery("ROLLBACK;"); } 
+                catch (rollbackErr) { console.error("ROLLBACK failed:", rollbackErr); }
+            }
             throw err;
         }
     }

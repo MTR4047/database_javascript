@@ -1,6 +1,6 @@
 import { BILL_ITEM_TC, BILL_ITEM_TN, BILL_TC, BILL_TN, fixBatch, fixPage, INSTALLATION_ORDER_TC, INSTALLATION_ORDER_TN, NEGOTIATION_TC, NEGOTIATION_TN, ORDER_MATERIAL_USAGE_TC, ORDER_MATERIAL_USAGE_TN, PAYMENT_TC, PAYMENT_TN, QUOTE_ITEM_TC, QUOTE_ITEM_TN, QUOTE_TC, QUOTE_TN, quoteBillBatchLimit, quoteBillBatchQuantity, sanitizeDateValue, sanitizeDecimal, sanitizeInteger, sanitizeString } from "../../Public/constants.js";
 import { ROLES } from "../../Public/sessionMGMT.js";
-import { DbService } from "../db.js";
+import { DbService, getTransformFn } from "../db.js";
 
 /** Handles billing, order, quote, and negotiation services as they are interconnected. */
 export default class FinancialService 
@@ -459,15 +459,253 @@ export default class FinancialService
         
         return !(Array.isArray(laterQuotes) && laterQuotes.length > 0);
     }
+    async lastQuote(requestID)
+    {
+        const Q_TN = FinancialService.QUOTE_SRV_TN;     const Q_TC = FinancialService.QUOTE_SRV_TC;
+
+        const cleanRequestID = sanitizeInteger(requestID, true);
+        if (!cleanRequestID) return false;
+
+        const lastQuoteSql = `SELECT ${Q_TC.quoteID} FROM ${Q_TN} WHERE ${Q_TC.requestID} = ? AND ORDER BY ${Q_TC.createdAt} DESC LIMIT 1;`
+        const lastQuote = await this.runQuery(lastQuoteSql, [cleanRequestID]);
+
+        return lastQuote;
+    }
 
     // #endregion
     
-    /** When creating a quote, we should add in the necessary details */
-    async insertNewQuote(requestID, data = {})
+    /** Inserts a new quote for a flooring request if no prior quote for that request is already 'accepted'. Returns false on invalid input/state, and throws on DB errors.
+     * @param {number|string} requestID
+     * @param {Record<string, unknown>} [data={}]
+     * @returns {Promise<Object|false>}
+     */
+    async insertNewQuote(requestID, data = {}) 
     {
-        const QUOTE_TC = FinancialService.QUOTE_SRV_TC; const QUOTE_TN = FinancialService.QUOTE_SRV_TN;
+        const Q_TN = FinancialService.QUOTE_SRV_TN;     const Q_TC = FinancialService.QUOTE_SRV_TC;
 
-        // Necessary columns: requestID, createdAt (not supplied by contractor), status (default pending), proposedStartDate
+        const cleanRequestID = sanitizeInteger(requestID, true);
+        if (!cleanRequestID || !data || typeof data !== "object" || Array.isArray(data)) 
+        { return false; }
+
+        const requestIDCol = Q_TC.requestID;
+        const startDateCol = Q_TC.proposedStartDate;    const endDateCol = Q_TC.proposedEndDate;
+        const statusCol = Q_TC.status;                  const acceptedAtCol = Q_TC.acceptedAt;
+        const noteCol = Q_TC.note;
+
+        // 1. Previous quote in chain, if it exists, must NOT have status 'accepted'
+        const lastQuoteRows = await this.lastQuote(cleanRequestID);
+        const lastQuoteRow = Array.isArray(lastQuoteRows) ? lastQuoteRows[0] : null;
+        if (lastQuoteRow) 
+        {
+            const priorStatus = String(lastQuoteRow[statusCol] ?? lastQuoteRow.status ?? "").toLowerCase();
+            if (priorStatus === "accepted") return false;
+        }
+
+        // 2. Transform fields directly
+        const rawStatus = data[statusCol] ?? data.status;
+        const statusVal = rawStatus !== undefined && rawStatus !== null && String(rawStatus).trim() !== "" ? (this.#transformersQuotesMap?.get(statusCol)?.(rawStatus) ?? String(rawStatus).trim().toLowerCase()): "pending";
+        if (!FinancialService.quoteStatuses.has(String(statusVal))) return false;
+
+        const rawStart = data[startDateCol] ?? data.proposedStartDate;
+        const startVal = this.#transformersQuotesMap?.get(startDateCol)?.(rawStart) ?? rawStart;
+        if (!startVal || String(startVal).trim() === "") return false;
+
+        const rawEnd = data[endDateCol] ?? data.proposedEndDate;
+        const endVal = rawEnd !== undefined && rawEnd !== null && String(rawEnd).trim() !== "" ? (this.#transformersQuotesMap?.get(endDateCol)?.(rawEnd) ?? rawEnd): null;
+
+        if (endVal) 
+        {
+            const startMs = new Date(startVal).getTime();
+            const endMs = new Date(endVal).getTime();
+
+            if (Number.isNaN(startMs) || Number.isNaN(endMs) || endMs < startMs) return false;
+        }
+
+        const rawNote = data[noteCol] ?? data.note;
+        const noteVal = rawNote !== undefined && rawNote !== null ? (this.#transformersQuotesMap?.get(noteCol)?.(rawNote) ?? rawNote): null;
+
+        const rawAcceptedAt = data[acceptedAtCol] ?? data.acceptedAt;
+        let acceptedAtVal = rawAcceptedAt !== undefined && rawAcceptedAt !== null && String(rawAcceptedAt).trim() !== "" ? (this.#transformersQuotesMap?.get(acceptedAtCol)?.(rawAcceptedAt) ?? rawAcceptedAt): null;
+
+        // Enforce chk_quote_accepted: (status = 'accepted') = (acceptedAt IS NOT NULL)
+        if (statusVal === "accepted") 
+        { if (!acceptedAtVal) acceptedAtVal = new Date(); } 
+        else 
+        { acceptedAtVal = null; }
+
+        // 3. Insert new quote (createdAt uses SQL default CURRENT_TIMESTAMP)
+        const columns = [requestIDCol, startDateCol, statusCol];
+        const params = [cleanRequestID, startVal, statusVal];
+
+        if (endVal !== null && endVal !== undefined) 
+        { columns.push(endDateCol); params.push(endVal); }
+        
+        if (noteVal !== null && noteVal !== undefined) 
+        { columns.push(noteCol); params.push(noteVal); }
+
+        if (acceptedAtVal !== null && acceptedAtVal !== undefined) 
+        { columns.push(acceptedAtCol); params.push(acceptedAtVal); }
+
+        try
+        {
+            const placeholders = columns.map(() => "?").join(", ");
+            const sql = `INSERT INTO ${Q_TN} (${columns.join(", ")}) VALUES (${placeholders})`;
+            const sqlInsertResult = await this.runQuery(sql, params);
+
+            if (sqlInsertResult?.affectedRows !== 1) 
+            { throw new Error('Quote insert did not affect 1 row'); }
+
+            const selectSql = `SELECT * FROM ${Q_TN} WHERE ${Q_TC.quoteID} = ? LIMIT 1`;
+            const rows = await this.runQuery(selectSql, [sqlResult.insertId]);
+            const inserted = Array.isArray(rows) ? rows[0]: null;
+
+            return {
+                [Q_TC.quoteID]: inserted[Q_TC.quoteID],
+                [Q_TC.requestID]: inserted[Q_TC.requestID],
+                [Q_TC.createdAt]: inserted[Q_TC.createdAt],
+                [Q_TC.proposedStartDate]: inserted[Q_TC.proposedStartDate],
+                [Q_TC.proposedEndDate]: inserted[Q_TC.proposedEndDate],
+                [Q_TC.note]: inserted[Q_TC.note],
+                [Q_TC.status]: inserted[Q_TC.status],
+                [Q_TC.acceptedAt]: inserted[Q_TC.acceptedAt]
+            };
+        }
+        catch (err)
+        {
+            console.log(err); return false;
+        }
+    }
+
+    /** Inserts a new quote line item with the next backend-assigned `lineNumber` for `quoteID`, * provided the parent quote exists for `requestID`, is 'pending', and is last in its chain.
+     * Returns the inserted line item row (including computed `quantity` and `lineTotal`), `false` on validation/business-rule rejection, or throws on unexpected/DB errors.
+     * @param {number|string} requestID
+     * @param {number|string} quoteID
+     * @param {Record<string, unknown>} [data={}]
+     * @returns {Promise<Record<string, unknown>|false>}
+     */
+    async insertNewQuoteItem(requestID, quoteID, data = {}) {
+        const Q_TN = FinancialService.QUOTE_SRV_TN;         const Q_TC = FinancialService.QUOTE_SRV_TC;
+        const QI_TN = FinancialService.QUOTE_ITEM_SRV_TN;   const QI_TC = FinancialService.QUOTE_ITEM_SRV_TC;
+
+        const cleanRequestID = sanitizeInteger(requestID, true);
+        const cleanQuoteID = sanitizeInteger(quoteID, true);
+        if (!cleanRequestID || !cleanQuoteID || !data || typeof data !== "object" || Array.isArray(data)) 
+        { return false; }
+
+        const quoteIDCol = Q_TC.quoteID;
+        const requestIDCol = Q_TC.requestID;
+        const statusCol = Q_TC.status;
+        const createdAtCol = Q_TC.createdAt;
+
+        // 1. Verify parent quote belongs to requestID, is 'pending', and is last in its chain
+        const quoteSql = `SELECT ${statusCol}, ${createdAtCol} FROM ${Q_TN} WHERE ${quoteIDCol} = ? AND ${requestIDCol} = ? LIMIT 1`;
+        const quoteRows = await this.runQuery(quoteSql, [cleanQuoteID, cleanRequestID]);
+        if (!Array.isArray(quoteRows) || quoteRows.length === 0) { return false; }
+
+        const quoteStatus = String(quoteRows[0]?.[statusCol] ?? "").toLowerCase();
+        const quoteCreatedAt = quoteRows[0]?.[createdAtCol];
+        if (quoteStatus !== "pending") { return false; }
+
+        const isLast = await this.isQuoteLast(cleanQuoteID, cleanRequestID, quoteCreatedAt);
+        if (!isLast) { return false; }
+
+        const itemQuoteCol = QI_TC.quoteID ?? "quoteID";
+        const itemLineCol = QI_TC.lineNumber ?? "lineNumber";
+        const itemTypeCol = QI_TC.itemType ?? "itemType";
+        const descCol = QI_TC.description ?? "description";
+        const baseQtyCol = QI_TC.baseQuantity ?? "baseQuantity";
+        const wastePctCol = QI_TC.wastePct ?? "wastePct";
+        const unitPriceCol = QI_TC.unitPrice ?? "unitPrice";
+        const quantityCol = QI_TC.quantity ?? "quantity";
+        const lineTotalCol = QI_TC.lineTotal ?? "lineTotal";
+        const productIDCol = QI_TC.productID ?? "productID";
+
+        const getTransform = (col) => this.#transformersQuoteItemsMap?.get(col);
+
+        // 2. Transform and validate required & optional columns
+        const rawItemType = data[itemTypeCol] ?? data.itemType;
+        const itemTypeVal = rawItemType !== undefined && rawItemType !== null ? (getTransform(itemTypeCol)?.(rawItemType) ?? String(rawItemType).trim().toLowerCase()): "";
+
+        if (!FinancialService.quoteItemTypes.has(String(itemTypeVal))) return false;
+
+        const rawDesc = data[descCol] ?? data.description;
+        const descVal = rawDesc !== undefined && rawDesc !== null ? (getTransform(descCol)?.(rawDesc) ?? String(rawDesc).trim()): "";
+        if (!descVal) return false;
+
+        const rawBaseQty = data[baseQtyCol] ?? data.baseQuantity;
+        const baseQtyVal = Number(getTransform(baseQtyCol)?.(rawBaseQty) ?? rawBaseQty);
+        if (!Number.isFinite(baseQtyVal) || baseQtyVal <= 0) return false;
+
+        const rawWastePct = data[wastePctCol] ?? data.wastePct;
+        const wastePctVal = rawWastePct !== undefined && rawWastePct !== null && String(rawWastePct).trim() !== "" ? Number(getTransform(wastePctCol)?.(rawWastePct) ?? rawWastePct): 0;
+        if (!Number.isFinite(wastePctVal) || wastePctVal < 0 || wastePctVal > 100) return false;
+
+        const rawUnitPrice = data[unitPriceCol] ?? data.unitPrice;
+        const unitPriceVal = Number(getTransform(unitPriceCol)?.(rawUnitPrice) ?? rawUnitPrice);
+        if (!Number.isFinite(unitPriceVal)) return false;
+
+        const rawProductID = data[productIDCol] ?? data.productID;
+        const productIDVal = rawProductID !== undefined && rawProductID !== null && String(rawProductID).trim() !== "" ? (getTransform(productIDCol)?.(rawProductID) ?? sanitizeInteger(rawProductID, true)): null;
+
+        // Enforce QuoteItem table check constraints
+        if (itemTypeVal === "material" && !productIDVal) return false;
+        if (itemTypeVal === "discount" && unitPriceVal > 0) return false;
+        if (itemTypeVal !== "discount" && unitPriceVal < 0) return false;
+
+        // 3. Compute next lineNumber for this quoteID and insert
+        const nextLineRows = await this.runQuery(
+            `SELECT COALESCE(MAX(${itemLineCol}), 0) + 1 AS nextLineNumber FROM ${QI_TN} WHERE ${itemQuoteCol} = ?`,
+            [cleanQuoteID]
+        );
+        const nextLineNumber = sanitizeInteger(nextLineRows?.[0]?.nextLineNumber, true) || 1;
+
+        const insertSql = `
+            INSERT INTO ${QI_TN} (${itemQuoteCol}, ${itemLineCol}, ${itemTypeCol}, ${descCol}, ${baseQtyCol}, ${wastePctCol}, ${unitPriceCol}, ${productIDCol} )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        `;
+        const insertParams = [ cleanQuoteID, nextLineNumber, itemTypeVal, descVal, baseQtyVal, wastePctVal, unitPriceVal, productIDVal ];
+
+        const insertResult = await this.runQuery(insertSql, insertParams);
+        if (insertResult?.affectedRows !== 1) {
+            throw new Error("QuoteItem insert did not affect 1 row");
+        }
+
+        // 4. Query back and return the inserted line item row
+        const selectSql = `
+            SELECT
+                ${itemQuoteCol},
+                ${itemLineCol},
+                ${itemTypeCol},
+                ${descCol},
+                ${baseQtyCol},
+                ${wastePctCol},
+                ${unitPriceCol},
+                ${quantityCol},
+                ${lineTotalCol},
+                ${productIDCol}
+            FROM ${QI_TN}
+            WHERE ${itemQuoteCol} = ?
+            AND ${itemLineCol} = ?
+            LIMIT 1
+        `;
+        const insertedRows = await this.runQuery(selectSql, [cleanQuoteID, nextLineNumber]);
+        const insertedItem = Array.isArray(insertedRows) ? insertedRows[0] : null;
+        if (!insertedItem) {
+            throw new Error("Inserted quote item could not be retrieved");
+        }
+
+        return {
+            [itemQuoteCol]: insertedItem[itemQuoteCol],
+            [itemLineCol]: insertedItem[itemLineCol],
+            [itemTypeCol]: insertedItem[itemTypeCol],
+            [descCol]: insertedItem[descCol],
+            [baseQtyCol]: insertedItem[baseQtyCol],
+            [wastePctCol]: insertedItem[wastePctCol],
+            [unitPriceCol]: insertedItem[unitPriceCol],
+            [quantityCol]: insertedItem[quantityCol],
+            [lineTotalCol]: insertedItem[lineTotalCol],
+            [productIDCol]: insertedItem[productIDCol]
+        };
     }
 
     // #region GET QUOTE ITEMS & DETAILS

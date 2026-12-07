@@ -266,16 +266,15 @@ window.addEventListener("DOMContentLoaded", async () => {
     const rawRequestID = getRequestIdFromUrl();
     const requestID = sanitizeInteger(rawRequestID, true);
 
+    if (!requestID) 
+    {
+        window.location.replace("./newFlooringRequest.html");
+        return;
+    }
+
     const newProjectSection = document.getElementById("new-project-section");
     const detailsSection = document.getElementById("address-room-photo-section");
     const financialSection = document.getElementById("financial-breakdown-section");
-
-    if (!requestID) {
-        if (newProjectSection) newProjectSection.hidden = false;
-        if (detailsSection) detailsSection.hidden = true;
-        if (financialSection) financialSection.hidden = true;
-        return;
-    }
 
     if (newProjectSection) newProjectSection.hidden = true;
     if (detailsSection) detailsSection.hidden = false;

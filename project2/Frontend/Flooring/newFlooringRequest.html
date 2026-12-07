@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <link rel="stylesheet" href="../Stylesheets/stylesheets.css">
+    <title>Request New Flooring Project</title>
+    <style>
+        .page-container {
+            max-width: 1040px;
+            margin: 1.5rem auto;
+            padding: 0 1rem 2.5rem;
+            display: flex;
+            flex-direction: column;
+            gap: 1.25rem;
+        }
+
+        .section-header,
+        .form-actions {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            justify-content: space-between;
+            gap: 0.75rem;
+        }
+
+        .sub-card {
+            border: 1px solid var(--border-color, #dcdcdc);
+            border-radius: var(--radius-sm, 4px);
+            padding: 1rem;
+            margin-top: 0.75rem;
+            background: #fafafa;
+        }
+
+        .status-text {
+            margin-top: 0.65rem;
+            font-size: 0.92rem;
+        }
+
+        textarea {
+            resize: vertical;
+        }
+    </style>
+</head>
+<body>
+    <header id="app-header" class="site-header">
+        <div class="header-brand"> <a class="brand-link">Flooring Management System</a> </div>
+
+        <div class="header-user-panel">
+            <div class="user-greeting">Hello, <span id="header-client-name">Guest</span></div>
+            <div class="user-actions">
+                <button type="button" id="dashboard-btn" class="btn-secondary">Dashboard</button>
+                <button type="button" id="sign-out-btn" class="btn-secondary">Sign Out</button>
+            </div>
+        </div>
+    </header>
+    <hr class="header-divider">
+
+    <main id="new-project-main" class="page-container">
+        <div id="status-banner" class="status-banner" role="alert" hidden></div>
+
+        <section id="new-project-section" class="card">
+            <div class="section-header">
+                <h2>Create New Flooring Project Request</h2>
+                <a href="./flooringProjectDetails.html" class="btn-secondary">Back to Project Details</a>
+            </div>
+
+            <div id="eligibility-panel" class="sub-card" hidden>
+                <p id="eligibility-message" class="status-text" aria-live="polite"></p>
+                <div id="existing-project-link-wrap" hidden>
+                    <a id="existing-project-link" class="btn-primary">Open Existing Project</a>
+                </div>
+            </div>
+
+            <form id="new-flooring-request-form" novalidate>
+                <div id="new-project-address-card" class="sub-card">
+                    <h3>New Project Request Address</h3>
+                    <div id="address-details-body" class="detail-grid">
+                        <div class="detail-field">
+                            <label for="new-req-addr-street" class="detail-label">Street</label>
+                            <input type="text" id="new-req-addr-street" name="street" placeholder="12 Oak St" required>
+                        </div>
+                        <div class="detail-field">
+                            <label for="new-req-addr-city" class="detail-label">City</label>
+                            <input type="text" id="new-req-addr-city" name="city" placeholder="Detroit" required>
+                        </div>
+                        <div class="detail-field">
+                            <label for="new-req-addr-state" class="detail-label">State</label>
+                            <input type="text" id="new-req-addr-state" name="state" maxlength="2" placeholder="MI" required>
+                        </div>
+                        <div class="detail-field">
+                            <label for="new-req-addr-postal-code" class="detail-label">Postal Code</label>
+                            <input type="text" id="new-req-addr-postal-code" name="postalCode" placeholder="48201" required>
+                        </div>
+                        <div class="detail-field">
+                            <label for="new-req-addr-country" class="detail-label">Country</label>
+                            <input type="text" id="new-req-addr-country" value="USA" disabled>
+                        </div>
+                    </div>
+                </div>
+
+                <div id="new-project-overview-card" class="sub-card">
+                    <h3>Project Preferences</h3>
+                    <div class="detail-grid">
+                        <div class="detail-field">
+                            <label for="new-req-start-date" class="detail-label">Preferred Start Date</label>
+                            <input type="date" id="new-req-start-date" name="preferredStartDate" required>
+                        </div>
+                        <div class="detail-field">
+                            <label for="new-req-end-date" class="detail-label">Preferred End Date (Optional)</label>
+                            <input type="date" id="new-req-end-date" name="preferredEndDate">
+                        </div>
+                        <div class="detail-field">
+                            <label for="new-req-budget" class="detail-label">Proposed Budget ($)</label>
+                            <input type="number" id="new-req-budget" name="proposedBudget" min="1" step="0.01" required>
+                        </div>
+                        <div class="detail-field full-width">
+                            <label for="new-req-notes" class="detail-label">Notes / Instructions (Optional)</label>
+                            <textarea id="new-req-notes" name="notes" rows="3" placeholder="Pets, access notes, or special instructions..."></textarea>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="form-actions">
+                    <button type="submit" id="submit-new-request-btn" class="btn-primary">Submit New Request</button>
+                </div>
+
+                <p id="new-request-message" class="status-text" aria-live="polite"></p>
+            </form>
+        </section>
+    </main>
+
+    <script type="module" src="./newFlooringRequest.js"></script>
+</body>
+</html>
