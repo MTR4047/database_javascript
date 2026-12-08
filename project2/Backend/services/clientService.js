@@ -710,7 +710,7 @@ export default class ClientService
 
         const sql = `SELECT a.${ADDRESS_TC.addressID}, a.${ADDRESS_TC.street}, a.${ADDRESS_TC.city}, a.${ADDRESS_TC.state}, a.${ADDRESS_TC.postalCode} FROM ${ADDRESS_TN} a WHERE a.${ADDRESS_TC.addressID} = ? LIMIT 1;`;
         const rows = await this.runQuery(sql, [cleanAddressID]);
-        const row = Array.isArray(rows) ? rows[0] : null;
+        const row = Array.isArray(rows) ? rows[0]: null;
         if (!row) return null;
 
         return {
