@@ -1,6 +1,6 @@
 import { ADDRESS_TC, ADDRESS_TC_ALIAS, CLIENT_TC, FLOORING_REQUEST_TC_ALIAS, QUOTE_TC_ALIAS, tableLimit } from "../../Public/constants.js";
 import { fetchActiveRole, getDashboardUrl, SSID_USER_TOKEN, SSID_USER_ID } from "../../Public/sessionMGMT.js";
-import { setupHeaderUI, updatePaginationUI, formatHeaderLabel, createCellContent, setBanner, syncFilterDirtyState, setRefreshHighlighted } from "../Stylesheets/generalUIElements.js";
+import { setupHeaderUI, updatePaginationUI, formatHeaderLabel, createCellContent, getCheckedStatuses, setBanner, syncFilterDirtyState, setRefreshHighlighted } from "../Stylesheets/generalUIElements.js";
 
 // #region INITIALIZATION
 const HIDDEN_KEYS = new Set([ADDRESS_TC.addressID]);

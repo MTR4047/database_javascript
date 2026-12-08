@@ -9,7 +9,7 @@
 //   DELETE /delete/Photo/:photoID
 //   GET    /search/FlooringProduct/filters          category list for the category-only choice
 //
-// It starts by itself when the page URL has ?flooringProjectID=. flooringProjectDetails.js can also call
+// It starts by itself when the page URL has ?flooringProjectID= or ?requestID=. flooringProjectDetails.js can also call
 // refreshRoomsAndPhotos() after something changes the request (for example when a quote is accepted).
 
 import { ROOMAREA_TC as RA, PHOTO_TC as PH } from "../../Public/constants.js";
@@ -518,8 +518,8 @@ export async function initRoomsAndPhotos({ requestID } = {})
     await refreshRoomsAndPhotos();
 }
 
-// Start by itself when the page was opened for a request (flooringProjectDetails.html?flooringProjectID=6)
-const urlProjectID = new URLSearchParams(window.location.search).get('flooringProjectID');
+// Start by itself when the page was opened for a request (flooringProjectDetails.html?flooringProjectID=6 or ?requestID=6)
+const urlProjectID = new URLSearchParams(window.location.search).get('flooringProjectID') ?? new URLSearchParams(window.location.search).get('requestID');
 if (urlProjectID)
 {
     if (document.readyState === 'loading') window.addEventListener('DOMContentLoaded', () => initRoomsAndPhotos({ requestID: urlProjectID }));

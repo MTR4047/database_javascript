@@ -128,6 +128,7 @@
             font-size: 0.85rem;
             font-weight: 600;
             background-color: var(--bg-subtle, #f8f9fa);
+            color: var(--text-primary, #1f2937);
         }
 
         .dashboard-table tbody tr:hover {
@@ -145,6 +146,15 @@
             color: var(--text-muted, #6b7280);
             font-size: 0.9rem;
         }
+        .requests-filters { flex-wrap: wrap; }
+        .requests-filters input { padding: 0.3rem 0.45rem; }
+        .requests-status-checklist {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+            gap: 0.35rem 0.9rem;
+            font-size: 0.88rem;
+        }
+        .requests-status-checklist label { display: inline-flex; align-items: center; gap: 0.35rem; cursor: pointer; }
     </style>
 </head>
 <body>
@@ -187,8 +197,48 @@
             </div>
         </div>
 
+        <!-- Flooring Requests: every client request, newest first (opens the project details page) -->
+        <details class="dashboard-board" id="requests-board" open>
+            <summary class="board-summary">
+                <span class="board-title">Flooring Requests</span>
+                <span class="board-tagline">Every client request, newest first. Click a Request ID to open the project.</span>
+            </summary>
+            <div class="board-details">
+                <div class="board-toolbar">
+                    <div class="board-filters requests-filters">
+                        <label>Search <input type="search" id="requests-search" maxlength="100" placeholder="Client name, email or request #"></label>
+                        <label>City <input type="text" id="requests-city" maxlength="50" placeholder="Detroit"></label>
+                        <label>State <input type="text" id="requests-state" maxlength="2" size="3" placeholder="MI"></label>
+                        <button type="button" id="requests-clear-btn">Clear Filters</button>
+                    </div>
+                    <div class="pagination-controls" id="requests-pagination">
+                        <button type="button" class="btn-refresh">Refresh</button>
+                        <button type="button" class="btn-prev" disabled>Previous</button>
+                        <span class="page-indicator">Page 1</span>
+                        <button type="button" class="btn-next" disabled>Next</button>
+                    </div>
+                </div>
+                <div class="requests-status-checklist" id="requests-status-checklist">
+                        <label><input type="checkbox" value="Pending Review"> Pending Review</label>
+                        <label><input type="checkbox" value="Quote Ready"> Quote Ready</label>
+                        <label><input type="checkbox" value="Under Negotiation"> Under Negotiation</label>
+                        <label><input type="checkbox" value="Quote Rejected"> Quote Rejected</label>
+                        <label><input type="checkbox" value="In Order [Scheduled]"> In Order [Scheduled]</label>
+                        <label><input type="checkbox" value="In Order [In Progress]"> In Order [In Progress]</label>
+                        <label><input type="checkbox" value="In Order [Completed]"> In Order [Completed]</label>
+                        <label><input type="checkbox" value="In Order [Canceled]"> In Order [Canceled]</label>
+                        <label><input type="checkbox" value="Billed"> Billed</label>
+                        <label><input type="checkbox" value="Billed [Superseded]"> Billed [Superseded]</label>
+                        <label><input type="checkbox" value="Completed"> Completed</label>
+                        <label><input type="checkbox" value="Rejected"> Rejected</label>
+                        <label><input type="checkbox" value="Cancelled"> Cancelled</label>
+                </div>
+                <div class="table-container" id="requests-table"></div>
+            </div>
+        </details>
+
         <!-- Board 1: Best Customers -->
-        <details class="dashboard-board" data-query="1" open>
+        <details class="dashboard-board" data-query="1">
             <summary class="board-summary">
                 <span class="board-title">1. Best Customers</span>
                 <span class="board-tagline">Clients ranked by total amount spent on completed and paid flooring projects.</span>

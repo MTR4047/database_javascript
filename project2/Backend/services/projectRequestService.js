@@ -76,6 +76,109 @@ export default class ProjectRequestService
     // #endregion
 
     // Address View or Client Dashboard view
+    /** The status shown in request lists, as SQL. Needs the aliases r (FlooringRequest), q (its current quote),
+     * o (that quote's order) and b (the order's current bill). Shared by the client portal and Anna's request list. */
+    static displayStatusSql()
+    {
+        const R = ProjectRequestService.FLOORING_REQUEST_SRV_TC;
+        const Q = FinancialService.QUOTE_SRV_TC; const O = FinancialService.INSTALLATION_ORDER_SRV_TC; const B = FinancialService.BILL_SRV_TC;
+        return `
+            CASE
+                WHEN r.${R.status} = 'rejected' THEN 'Rejected'
+                WHEN r.${R.status} = 'cancelled' THEN 'Cancelled'
+                WHEN o.${O.status} = 'completed' AND b.${B.status} = 'paid' THEN 'Completed'
+                WHEN b.${B.billID} IS NOT NULL AND b.${B.status} = 'superseded' THEN 'Billed [Superseded]'
+                WHEN b.${B.billID} IS NOT NULL THEN 'Billed'
+                WHEN o.${O.orderID} IS NOT NULL THEN CONCAT('In Order [',
+                    CASE o.${O.status} WHEN 'scheduled' THEN 'Scheduled' WHEN 'in_progress' THEN 'In Progress'
+                                       WHEN 'completed' THEN 'Completed' ELSE 'Canceled' END, ']')
+                WHEN q.${Q.status} = 'countered' OR r.${R.status} = 'negotiating' THEN 'Under Negotiation'
+                WHEN q.${Q.status} = 'rejected' THEN 'Quote Rejected'
+                WHEN q.${Q.quoteID} IS NOT NULL THEN 'Quote Ready'
+                ELSE 'Pending Review'
+            END`;
+    }
+
+    /** The joins every request list needs for its display status: the request's current quote (accepted first,
+     * otherwise the newest), that quote's order, and the order's current bill (newest that isn't superseded). */
+    static currentQuoteOrderBillJoinsSql()
+    {
+        const R = ProjectRequestService.FLOORING_REQUEST_SRV_TC;
+        const Q = FinancialService.QUOTE_SRV_TC; const QT = FinancialService.QUOTE_SRV_TN;
+        const O = FinancialService.INSTALLATION_ORDER_SRV_TC; const OT = FinancialService.INSTALLATION_ORDER_SRV_TN;
+        const B = FinancialService.BILL_SRV_TC; const BT = FinancialService.BILL_SRV_TN;
+        return `
+            LEFT JOIN ${QT} q ON q.${Q.quoteID} = (
+                SELECT q2.${Q.quoteID} FROM ${QT} q2
+                WHERE q2.${Q.requestID} = r.${R.requestID}
+                ORDER BY (q2.${Q.status} = 'accepted') DESC, q2.${Q.createdAt} DESC, q2.${Q.quoteID} DESC
+                LIMIT 1)
+            LEFT JOIN ${OT} o ON o.${O.quoteID} = q.${Q.quoteID}
+            LEFT JOIN ${BT} b ON b.${B.billID} = (
+                SELECT b2.${B.billID} FROM ${BT} b2
+                WHERE b2.${B.orderID} = o.${O.orderID}
+                ORDER BY (b2.${B.status} <> 'superseded') DESC, b2.${B.generatedAt} DESC, b2.${B.billID} DESC
+                LIMIT 1)`;
+    }
+
+    /** Anna's list of every flooring request, newest first, with optional filters.
+     * @param {Object} filters { page, statuses: display statuses, state: 2 letters, city: part of a city name,
+     *   search: a request ID, or part of the client's name or email }
+     * One extra row is returned (like the other lists) so the page knows there is a next page. */
+    async getAllFlooringRequests({ page = 1, statuses = [], state = '', city = '', search = '' } = {})
+    {
+        const R = ProjectRequestService.FLOORING_REQUEST_SRV_TC; const RT = ProjectRequestService.FLOORING_REQUEST_SRV_TN;
+        const A = ClientService.ADDRESS_SRV_TC; const AT = ClientService.ADDRESS_SRV_TN;
+        const C = ClientService.CLIENT_SRV_TC; const CT = ClientService.CLIENT_SRV_TN;
+
+        const displayStatus = ProjectRequestService.displayStatusSql();
+        const where = [];
+        const params = [];
+
+        const cleanStatuses = Array.isArray(statuses) ? statuses.map((s) => String(s).trim()).filter(Boolean).slice(0, 20) : [];
+        if (cleanStatuses.length)
+        {
+            where.push(`(${displayStatus}) IN (${cleanStatuses.map(() => '?').join(', ')})`);
+            params.push(...cleanStatuses);
+        }
+
+        const cleanState = typeof state === 'string' ? state.trim().toUpperCase() : '';
+        if (/^[A-Z]{2}$/.test(cleanState)) { where.push(`a.${A.state} = ?`); params.push(cleanState); }
+
+        const cleanCity = typeof city === 'string' ? city.trim().slice(0, 50) : '';
+        if (cleanCity) { where.push(`a.${A.city} LIKE ?`); params.push(`%${cleanCity}%`); }
+
+        const cleanSearch = typeof search === 'string' ? search.trim().slice(0, 100) : '';
+        if (cleanSearch)
+        {
+            const asID = /^#?\d+$/.test(cleanSearch) ? Number(cleanSearch.replace('#', '')) : null;
+            where.push(`(CONCAT(c.${C.firstName}, ' ', c.${C.lastName}) LIKE ? OR c.${C.email} LIKE ?${asID !== null ? ` OR r.${R.requestID} = ?` : ''})`);
+            params.push(`%${cleanSearch}%`, `%${cleanSearch}%`);
+            if (asID !== null) params.push(asID);
+        }
+
+        const offset = (fixPage(page) - 1) * DbService.getDbOffset();
+        params.push(DbService.getDbLimit(), offset);
+
+        const sql = `
+            SELECT r.${R.requestID} AS projectID,
+                   r.${R.clientID},
+                   CONCAT(c.${C.firstName}, ' ', c.${C.lastName}) AS clientName,
+                   CONCAT_WS(', ', a.${A.street}, a.${A.city}, CONCAT_WS(' ', a.${A.state}, a.${A.postalCode})) AS serviceAddress,
+                   r.${R.submittedAt} AS submittedDate,
+                   r.${R.proposedBudget},
+                   (${displayStatus}) AS displayStatus
+            FROM ${RT} r
+            JOIN ${CT} c ON c.${C.clientID} = r.${R.clientID}
+            JOIN ${AT} a ON a.${A.addressID} = r.${R.serviceAddressID}
+            ${ProjectRequestService.currentQuoteOrderBillJoinsSql()}
+            ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
+            ORDER BY r.${R.requestID} DESC
+            LIMIT ? OFFSET ?`;
+
+        return this.runQuery(sql, params);
+    }
+
     async getAddressFlooringRequests({ addressID = null, clientID = null, page = 1, omitServiceAddress = false, omitPrimaryColumn = false, omitProjectID = false, statuses = [] } = {}) 
     {
         const REQUEST_TC = ProjectRequestService.FLOORING_REQUEST_SRV_TC;   const REQUEST_TN = ProjectRequestService.FLOORING_REQUEST_SRV_TN;
@@ -106,17 +209,7 @@ export default class ProjectRequestService
             queryParams.push(cleanClientID);
         }
 
-        const displayStatusExpr = `
-            CASE
-                WHEN o.${ORDER_TC.status} = 'completed' AND b.${BILL_TC.status} = 'paid' THEN 'Completed'
-                WHEN b.${BILL_TC.billID} IS NOT NULL AND b.${BILL_TC.status} = 'superseded' THEN 'Billed [Superseded]'
-                WHEN b.${BILL_TC.billID} IS NOT NULL THEN 'Billed'
-                WHEN o.${ORDER_TC.orderID} IS NOT NULL THEN CONCAT('In Order [', UPPER(LEFT(o.${ORDER_TC.status}, 1)), SUBSTRING(o.${ORDER_TC.status}, 2), ']')
-                WHEN q.${QUOTE_TC.status} = 'countered' OR r.${REQUEST_TC.status} = 'negotiating' THEN 'Under Negotiation'
-                WHEN q.${QUOTE_TC.quoteID} IS NOT NULL THEN 'Quote Ready'
-                ELSE 'Pending Review'
-            END
-        `;
+        const displayStatusExpr = ProjectRequestService.displayStatusSql();
 
         const normalizedStatuses = Array.isArray(statuses) ? statuses.map((s) => String(s).trim()).filter(Boolean): [];
 
@@ -289,121 +382,202 @@ export default class ProjectRequestService
     }
 
     
-    /** Creates a flooring request with its rooms for one client, all in one transaction.
-     * @param {number} clientID from the session (never from the form)
-     * @param {Object} form { addressID } or { address: {street, city, state, postalCode} }, preferredStartDate,
-     *   preferredEndDate (optional), proposedBudget, notes (optional), rooms: [ {...}, ... ] (at least one)
-     * @returns {Promise<{ok: true, requestID: number} | {ok: false, status: number, errors: string[]}>}
-     */
-    /*
-    async createFlooringRequest(clientID, form = {})
+    /** Statuses where a request is still being worked on, so a second request at the same address isn't needed. */
+    static ACTIVE_REQUEST_STATUSES = Object.freeze([ 'submitted', 'negotiating', 'accepted' ]);
+    /** Bill statuses that still need the client's attention. */
+    static OUTSTANDING_BILL_STATUSES = Object.freeze([ 'unpaid', 'disputed' ]);
+
+    /** Can this client start a new request? Counts their open requests and their outstanding (unpaid or disputed) bills.
+     * @returns {Promise<{canCreate: boolean, openRequests: number, maxOpenRequests: number, outstandingBills: number, reasons: string[]}>} */
+    async getNewRequestEligibility(clientID)
     {
         const R = ProjectRequestService.FLOORING_REQUEST_SRV_TC; const RT = ProjectRequestService.FLOORING_REQUEST_SRV_TN;
-        const RA = ProjectRequestService.ROOMAREA_SRV_TC; const RAT = ProjectRequestService.ROOMAREA_SRV_TN;
+        const Q = FinancialService.QUOTE_SRV_TC; const QT = FinancialService.QUOTE_SRV_TN;
+        const O = FinancialService.INSTALLATION_ORDER_SRV_TC; const OT = FinancialService.INSTALLATION_ORDER_SRV_TN;
+        const B = FinancialService.BILL_SRV_TC; const BT = FinancialService.BILL_SRV_TN;
+
+        const id = sanitizeInteger(clientID, true);
+        if (typeof id !== 'number') return { canCreate: false, openRequests: 0, maxOpenRequests: ProjectRequestService.MAX_OPEN_REQUESTS_PER_CLIENT, outstandingBills: 0, reasons: [ 'You must be signed in as a client.' ] };
+
+        const open = ProjectRequestService.OPEN_REQUEST_STATUSES;
+        const owed = ProjectRequestService.OUTSTANDING_BILL_STATUSES;
+        const [requestRow] = await this.runQuery(
+            `SELECT COUNT(*) AS openRequests FROM ${RT} WHERE ${R.clientID} = ? AND ${R.status} IN (${open.map(() => '?').join(', ')})`,
+            [id, ...open]);
+        const [billRow] = await this.runQuery(`
+            SELECT COUNT(*) AS outstandingBills
+            FROM ${BT} b
+            JOIN ${OT} o ON o.${O.orderID} = b.${B.orderID}
+            JOIN ${QT} q ON q.${Q.quoteID} = o.${O.quoteID}
+            JOIN ${RT} r ON r.${R.requestID} = q.${Q.requestID}
+            WHERE r.${R.clientID} = ? AND b.${B.status} IN (${owed.map(() => '?').join(', ')})`,
+            [id, ...owed]);
+
+        const openRequests = Number(requestRow?.openRequests ?? 0);
+        const outstandingBills = Number(billRow?.outstandingBills ?? 0);
+        const maxOpenRequests = ProjectRequestService.MAX_OPEN_REQUESTS_PER_CLIENT;
+
+        const reasons = [];
+        if (openRequests >= maxOpenRequests)
+        { reasons.push(`You already have ${openRequests} open requests (the limit is ${maxOpenRequests}). Review your current requests, or cancel one first.`); }
+        if (outstandingBills > 0)
+        { reasons.push(`You have ${outstandingBills} outstanding bill${outstandingBills === 1 ? '' : 's'}. Please pay or settle ${outstandingBills === 1 ? 'it' : 'them'} before starting a new request.`); }
+
+        return { canCreate: reasons.length === 0, openRequests, maxOpenRequests, outstandingBills, reasons };
+    }
+
+    /** The client's most recent active request (submitted, negotiating or accepted) at a typed-in address, or null.
+     * Used so a client who already has a project at an address is sent to it instead of creating a second one. */
+    async findClientRequestAtAddress(clientID, address = {})
+    {
+        const R = ProjectRequestService.FLOORING_REQUEST_SRV_TC; const RT = ProjectRequestService.FLOORING_REQUEST_SRV_TN;
+
+        const id = sanitizeInteger(clientID, true);
+        if (typeof id !== 'number' || !address || typeof address !== 'object') return null;
+
+        const addressID = await DbService.getInstance().getClientSRV().lookupAddressID(address.street, address.city, address.state, address.postalCode);
+        if (!addressID) return null;
+
+        const active = ProjectRequestService.ACTIVE_REQUEST_STATUSES;
+        const rows = await this.runQuery(
+            `SELECT ${R.requestID} FROM ${RT}
+             WHERE ${R.clientID} = ? AND ${R.serviceAddressID} = ? AND ${R.status} IN (${active.map(() => '?').join(', ')})
+             ORDER BY ${R.requestID} DESC LIMIT 1`,
+            [id, addressID, ...active]);
+        return rows[0]?.[R.requestID] ?? null;
+    }
+
+    /** The owning client changes the request's dates, budget or notes while it is open (no accepted quote).
+     * @param {Object} changes any of preferredStartDate, preferredEndDate ('' or null clears it), proposedBudget, notes
+     * @returns {Promise<{ok: true, request: Object} | {ok: false, status: number, errors: string[]}>} */
+    async updateRequestDetails(requestID, clientID, changes = {})
+    {
+        const R = ProjectRequestService.FLOORING_REQUEST_SRV_TC; const RT = ProjectRequestService.FLOORING_REQUEST_SRV_TN;
+
+        const access = await this.#checkOwnerCanChange(requestID, clientID);
+        if (!access.ok) return access;
+
+        const has = (column) => changes && Object.prototype.hasOwnProperty.call(changes, column);
+        const updates = {};
         const errors = [];
 
-        const cleanClientID = sanitizeInteger(clientID, true);
-        if (typeof cleanClientID !== 'number') return { ok: false, status: 401, errors: ['You must be signed in as a client.'] };
-
-        // 1. Request fields
-        const startDate = ProjectRequestService.#toSqlDate(form[R.preferredStartDate]);
-        const endDate = (form[R.preferredEndDate] === undefined || form[R.preferredEndDate] === null || form[R.preferredEndDate] === '') ? null : ProjectRequestService.#toSqlDate(form[R.preferredEndDate]);
-        const budget = this.#transformersFlooringRequestMap.get(R.proposedBudget)(form[R.proposedBudget]);
-        const notes = (form[R.notes] === undefined) ? null : this.#transformersFlooringRequestMap.get(R.notes)(form[R.notes]);
-
-        if (!startDate) errors.push(form[R.preferredStartDate] ? 'The preferred start date is not a valid date.' : 'Enter a preferred start date.');
-        if (endDate === undefined) errors.push('The preferred end date is not a valid date.');
-        if (startDate && endDate && endDate < startDate) errors.push('The preferred end date cannot be before the start date.');
-        if (budget === undefined) errors.push('Enter a budget greater than $0.');
-        if (notes === undefined) errors.push('Notes must be text.');
-
-        // 2. Rooms: at least one, each valid, no two with the same name (roomName is part of the key)
-        const rawRooms = Array.isArray(form.rooms) ? form.rooms : [];
-        if (rawRooms.length === 0) errors.push('Add at least one room.');
-        const rooms = [];
-        const seenNames = new Set();
-        rawRooms.forEach((raw, index) => {
-            const { room, error } = this.#prepareRoom(raw, index);
-            if (error) { errors.push(error); return; }
-            const key = room.roomName.toLowerCase();
-            if (seenNames.has(key)) { errors.push(`Two rooms are named "${room.roomName}". Give each room a different name.`); return; }
-            seenNames.add(key);
-            rooms.push(room);
-        });
-
-        // 3. Address: an existing one the client may use, or a typed-in one (checked now, saved in the transaction)
-        const clientSRV = DbService.getInstance().getClientSRV();
-        const hasExistingAddress = form.addressID !== undefined && form.addressID !== null && form.addressID !== '';
-        let addressID = null;
-        if (hasExistingAddress)
+        if (has(R.preferredStartDate))
         {
-            addressID = sanitizeInteger(form.addressID, true);
-            if (typeof addressID !== 'number' || !(await clientSRV.canClientAccessAddress(addressID, cleanClientID)))
-            { errors.push('Choose one of your own addresses, or enter a new one.'); }
+            const start = ProjectRequestService.#toSqlDate(changes[R.preferredStartDate]);
+            if (!start) errors.push('Enter a valid preferred start date.'); else updates[R.preferredStartDate] = start;
         }
-        else if (!form.address || typeof form.address !== 'object')
-        { errors.push('Choose a service address or enter a new one.'); }
+        if (has(R.preferredEndDate))
+        {
+            const raw = changes[R.preferredEndDate];
+            const end = raw === null || raw === '' ? null : ProjectRequestService.#toSqlDate(raw);
+            if (end === undefined) errors.push('The preferred end date is not a valid date.'); else updates[R.preferredEndDate] = end;
+        }
+        if (has(R.proposedBudget))
+        {
+            const budget = this.#transformersFlooringRequestMap.get(R.proposedBudget)(changes[R.proposedBudget]);
+            if (budget === undefined) errors.push('Enter a budget greater than $0.'); else updates[R.proposedBudget] = budget;
+        }
+        if (has(R.notes))
+        {
+            const notes = this.#transformersFlooringRequestMap.get(R.notes)(changes[R.notes] ?? null);
+            if (notes === undefined) errors.push('Notes must be text.'); else updates[R.notes] = notes;
+        }
 
         if (errors.length) return { ok: false, status: 400, errors };
+        if (Object.keys(updates).length === 0) return { ok: false, status: 400, errors: [ 'Nothing to update.' ] };
 
-        // 4. Limits on open requests (an address shared by two clients counts both clients' requests)
-        const openStatuses = ProjectRequestService.OPEN_REQUEST_STATUSES;
-        const statusList = openStatuses.map(() => '?').join(', ');
-        const [clientCount] = await this.runQuery(
-            `SELECT COUNT(*) AS openCount FROM ${RT} WHERE ${R.clientID} = ? AND ${R.status} IN (${statusList})`, [cleanClientID, ...openStatuses]);
-        if (clientCount.openCount >= ProjectRequestService.MAX_OPEN_REQUESTS_PER_CLIENT)
-        { return { ok: false, status: 409, errors: [`You already have ${clientCount.openCount} open requests. Wait for some to finish, or cancel one first.`] }; }
+        // Compare the dates the request will end up with (an unchanged one comes from the current row)
+        const current = access.request;
+        const finalStart = updates[R.preferredStartDate] ?? ProjectRequestService.#dateText(current[R.preferredStartDate]);
+        const finalEnd = has(R.preferredEndDate) ? updates[R.preferredEndDate] : ProjectRequestService.#dateText(current[R.preferredEndDate]);
+        if (finalStart && finalEnd && finalEnd < finalStart)
+        { return { ok: false, status: 400, errors: [ 'The preferred end date cannot be before the start date.' ] }; }
 
-        // 5. Save everything together: address (if new), request, rooms
-        let inTransaction = false;
+        const columns = Object.keys(updates);
+        await this.runQuery(
+            `UPDATE ${RT} SET ${columns.map((c) => `${c} = ?`).join(', ')} WHERE ${R.requestID} = ?`,
+            [...columns.map((c) => updates[c]), access.request[R.requestID]]);
+
+        const [request] = await this.getFlooringRequest(access.request[R.requestID]);
+        return { ok: true, request };
+    }
+
+    /** The owning client cancels their request while it is open (no accepted quote). */
+    async cancelRequest(requestID, clientID)
+    {
+        const R = ProjectRequestService.FLOORING_REQUEST_SRV_TC; const RT = ProjectRequestService.FLOORING_REQUEST_SRV_TN;
+
+        const access = await this.#checkOwnerCanChange(requestID, clientID);
+        if (!access.ok) return access;
+
+        await this.#closeRequestWith(access.request[R.requestID], `UPDATE ${RT} SET ${R.status} = 'cancelled' WHERE ${R.requestID} = ?`, [access.request[R.requestID]]);
+        const [request] = await this.getFlooringRequest(access.request[R.requestID]);
+        return { ok: true, request };
+    }
+
+    /** Anna rejects an open request (no accepted quote) with a reason. The schema's chk_request_rejection requires the reason. */
+    async rejectRequest(requestID, reason)
+    {
+        const R = ProjectRequestService.FLOORING_REQUEST_SRV_TC; const RT = ProjectRequestService.FLOORING_REQUEST_SRV_TN;
+
+        const info = await this.getRequestAccessInfo(requestID);
+        if (!info) return { ok: false, status: 404, errors: [ 'Flooring request not found.' ] };
+        if (!info.roomsCanChange)
+        { return { ok: false, status: 409, errors: [ `This request is ${info[R.status]}${info.hasAcceptedQuote ? ' with an accepted quote' : ''}, so it can no longer be rejected.` ] }; }
+
+        const cleanReason = this.#transformersFlooringRequestMap.get(R.rejectionReason)(reason ?? null);
+        if (!cleanReason) return { ok: false, status: 400, errors: [ 'Enter a reason for the rejection.' ] };
+
+        await this.#closeRequestWith(info[R.requestID], `UPDATE ${RT} SET ${R.status} = 'rejected', ${R.rejectionReason} = ? WHERE ${R.requestID} = ?`, [cleanReason, info[R.requestID]]);
+        const [request] = await this.getFlooringRequest(info[R.requestID]);
+        return { ok: true, request };
+    }
+
+    /** Closes a request (cancel or reject) and, in the same transaction, cancels any quote the client could still answer. */
+    async #closeRequestWith(requestID, requestUpdateSql, requestUpdateParams)
+    {
+        const Q = FinancialService.QUOTE_SRV_TC; const QT = FinancialService.QUOTE_SRV_TN;
+        await this.runQuery('BEGIN;');
         try
         {
-            await this.runQuery('BEGIN;'); inTransaction = true;
-
-            if (!hasExistingAddress)
-            {
-                const a = form.address;
-                addressID = await clientSRV.findOrCreateAddress(a.street, a.city, a.state, a.postalCode);
-                if (!addressID)
-                {
-                    await this.runQuery('ROLLBACK;'); inTransaction = false;
-                    return { ok: false, status: 400, errors: ['Check the address: street, city, a 2-letter US state and a postal code are required.'] };
-                }
-            }
-
-            const [addressCount] = await this.runQuery(
-                `SELECT COUNT(*) AS openCount FROM ${RT} WHERE ${R.serviceAddressID} = ? AND ${R.status} IN (${statusList})`, [addressID, ...openStatuses]);
-            if (addressCount.openCount >= ProjectRequestService.MAX_OPEN_REQUESTS_PER_ADDRESS)
-            {
-                await this.runQuery('ROLLBACK;'); inTransaction = false;
-                return { ok: false, status: 409, errors: [`This address already has ${addressCount.openCount} open requests.`] };
-            }
-
-            const requestResult = await this.runQuery(
-                `INSERT INTO ${RT} (${R.clientID}, ${R.serviceAddressID}, ${R.preferredStartDate}, ${R.preferredEndDate}, ${R.proposedBudget}, ${R.notes})
-                 VALUES (?, ?, ?, ?, ?, ?)`,
-                [cleanClientID, addressID, startDate, endDate, budget, notes]);
-            const requestID = requestResult.insertId;
-
-            const roomColumns = [RA.requestID, RA.roomName, RA.squareFootage, RA.currentFlooringType, RA.removalRequired, RA.desiredProductID, RA.desiredCategoryName, RA.patternName];
-            await this.runQuery(
-                `INSERT INTO ${RAT} (${roomColumns.join(', ')}) VALUES ${rooms.map(() => `(${roomColumns.map(() => '?').join(', ')})`).join(', ')}`,
-                rooms.flatMap(room => [requestID, room.roomName, room.squareFootage, room.currentFlooringType, room.removalRequired, room.desiredProductID, room.desiredCategoryName, room.patternName]));
-
-            await this.runQuery('COMMIT;'); inTransaction = false;
-            return { ok: true, requestID };
+            await this.runQuery(`UPDATE ${QT} SET ${Q.status} = 'cancelled' WHERE ${Q.requestID} = ? AND ${Q.status} IN ('pending', 'countered')`, [requestID]);
+            await this.runQuery(requestUpdateSql, requestUpdateParams);
+            await this.runQuery('COMMIT;');
         }
         catch (err)
         {
-            if (inTransaction) { try { await this.runQuery('ROLLBACK;'); } catch (rollbackErr) { console.error('ROLLBACK failed:', rollbackErr); } }
-
-            // A product, category or pattern that doesn't exist fails the foreign keys
-            if (/foreign key/i.test(String(err?.message)))
-            { return { ok: false, status: 400, errors: ['One of the chosen products, categories or patterns does not exist.'] }; }
+            try { await this.runQuery('ROLLBACK;'); } catch (rollbackErr) { console.error('ROLLBACK failed:', rollbackErr); }
             throw err;
         }
     }
-    */
+
+    /** Shared check for client changes: the request exists, belongs to this client, and is open with no accepted quote.
+     * Returns { ok: true, request: row } or a failed result. A request of another client reads as not found. */
+    async #checkOwnerCanChange(requestID, clientID)
+    {
+        const R = ProjectRequestService.FLOORING_REQUEST_SRV_TC;
+        const cleanClientID = sanitizeInteger(clientID, true);
+        const info = await this.getRequestAccessInfo(requestID);
+        if (!info || typeof cleanClientID !== 'number' || Number(info[R.clientID]) !== cleanClientID)
+        { return { ok: false, status: 404, errors: [ 'Flooring request not found.' ] }; }
+        if (!info.roomsCanChange)
+        { return { ok: false, status: 409, errors: [ `This request is ${info[R.status]}${info.hasAcceptedQuote ? ' with an accepted quote' : ''}, so it can no longer be changed.` ] }; }
+
+        const [request] = await this.getFlooringRequest(info[R.requestID]);
+        return { ok: true, request };
+    }
+
+    /** A DATE column from MySQL (a Date at local midnight, or text) as 'YYYY-MM-DD', or null. */
+    static #dateText(val)
+    {
+        if (val === null || val === undefined || val === '') return null;
+        if (val instanceof Date)
+        {
+            const pad = (n) => String(n).padStart(2, '0');
+            return `${val.getFullYear()}-${pad(val.getMonth() + 1)}-${pad(val.getDate())}`;
+        }
+        return String(val).slice(0, 10);
+    }
 
     /** Creates a flooring request for one client inside a transaction without inserting rooms (rooms and flooring products are managed on the project details view).
      * @param {number} clientID from the session (never from the form)

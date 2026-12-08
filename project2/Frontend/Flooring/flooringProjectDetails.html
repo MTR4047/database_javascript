@@ -168,6 +168,8 @@
                         <input type="text" id="addr-country" value="USA" disabled>
                     </div>
                 </div>
+                <div id="address-actions-container" class="action-row" style="display:flex; flex-wrap:wrap; gap:0.5rem; margin-top:0.75rem;"></div> <!-- "Save Address" for the owning client -->
+                <p id="address-message" class="status-text" aria-live="polite"></p>
             </div>
 
             <!-- Overall Project Details (Uncollapsible & Static) -->
@@ -217,6 +219,8 @@
                         <span id="req-detail-rejection-reason">—</span> 
                     </div>
                 </div>
+                <div id="request-actions-container" class="action-row" style="display:flex; flex-wrap:wrap; gap:0.5rem; margin-top:0.75rem;"></div> <!-- "Save Request Details" and "Cancel Request" for the owning client -->
+                <p id="request-message" class="status-text" aria-live="polite"></p>
             </div>
 
             <!-- Rooms are NOT collapsible -->
@@ -578,7 +582,8 @@
         </section>
     </main>
 
-    <script type="module" src="./FlooringProjectDetails.js"></script>
+    <script type="module" src="./flooringProjectDetails.js"></script>
     <script type="module" src="./roomsAndPhotos.js"></script> <!-- Photo & Room Breakdown section -->
+    <script type="module" src="./quotesSection.js"></script> <!-- Quotes, installation order and quote negotiation -->
 </body>
 </html>

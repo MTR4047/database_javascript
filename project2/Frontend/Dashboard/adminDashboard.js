@@ -119,7 +119,10 @@ async function fetchBoardData(queryNumber, page, params = {})
     });
 
     if (!response.ok) 
-    { throw new Error(`Request failed with status ${response.status}`); }
+    {
+        const body = await response.json().catch(() => ({}));
+        throw new Error(body.message || `Request failed with status ${response.status}`);
+    }
 
     const result = await response.json();
     return Array.isArray(result?.data) ? result.data : [];
@@ -175,11 +178,24 @@ function initBoards()
                 console.error(`Board ${qNum} query failed:`, err);
                 state.hasNextPage = false;
                 updatePaginationUI(paginationSelector, state.page, false);
-                if (tableContainer) { tableContainer.innerHTML = '<p class="table-empty-state">Failed to load records.</p>'; }
+                if (tableContainer)
+                {
+                    const msg = document.createElement('p');
+                    msg.className = 'table-empty-state';
+                    msg.textContent = `Failed to load records: ${err.message}`;
+                    tableContainer.replaceChildren(msg);
+                }
             }
         };
 
-        // Load on demand: Refresh button & Pagination buttons
+        // Each board loads the first time it is opened (board 1 starts closed; Expand All opens and loads them all)
+        let loadedOnce = false;
+        boardEl.addEventListener('toggle', () => {
+            if (boardEl.open && !loadedOnce) { loadedOnce = true; executeQuery(1); }
+        });
+        if (boardEl.open) { loadedOnce = true; executeQuery(1); }
+
+        // Refresh button & Pagination buttons
         refreshBtn?.addEventListener('click', () => { executeQuery(state.page); });
         prevBtn?.addEventListener('click', () => { if (state.page > 1) { executeQuery(state.page - 1); } });
         nextBtn?.addEventListener('click', () => { if (state.hasNextPage) { executeQuery(state.page + 1); } });
@@ -208,9 +224,94 @@ function initBoards()
     });
 }
 
+// #region FLOORING REQUESTS LIST (every client's requests, newest first)
+
+const REQUEST_LIST_ALIASES = {
+    projectID: 'Request ID', clientID: 'Client ID', clientName: 'Client', serviceAddress: 'Service Address',
+    submittedDate: 'Submitted', proposedBudget: 'Budget', displayStatus: 'Status'
+};
+const requestsState = { page: 1, hasNextPage: false };
+
+function readRequestFilters()
+{
+    return {
+        statuses: Array.from(document.querySelectorAll('#requests-status-checklist input:checked')).map((cb) => cb.value),
+        search: document.querySelector('#requests-search')?.value.trim() ?? '',
+        city: document.querySelector('#requests-city')?.value.trim() ?? '',
+        state: document.querySelector('#requests-state')?.value.trim().toUpperCase() ?? ''
+    };
+}
+
+async function loadRequestsList(page = requestsState.page)
+{
+    const container = document.querySelector('#requests-table');
+    requestsState.page = Math.max(1, page);
+    if (container) container.innerHTML = '<p class="table-empty-state">Loading...</p>';
+
+    try
+    {
+        const response = await fetch(`http://localhost:5050/search/FlooringRequests/${requestsState.page}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', [SSID_USER_TOKEN]: `${sessionStorage.getItem(SSID_USER_TOKEN)}` },
+            body: JSON.stringify(readRequestFilters())
+        });
+        const body = await response.json().catch(() => ({}));
+        if (!response.ok || body.success === false) throw new Error(body.message || `Request failed with status ${response.status}`);
+
+        const rows = Array.isArray(body.data) ? body.data : [];
+        requestsState.hasNextPage = rows.length > tableLimit;
+        const pageRows = (requestsState.hasNextPage ? rows.slice(0, tableLimit) : rows).map((row) => ({
+            ...row,
+            submittedDate: row.submittedDate ? new Date(row.submittedDate).toLocaleDateString() : row.submittedDate,
+            proposedBudget: row.proposedBudget != null ? `$${Number(row.proposedBudget).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : row.proposedBudget
+        }));
+
+        renderDynamicTable(container, pageRows, REQUEST_LIST_ALIASES);
+        updatePaginationUI('#requests-pagination', requestsState.page, requestsState.hasNextPage);
+    }
+    catch (err)
+    {
+        console.error('Flooring requests list failed:', err);
+        requestsState.hasNextPage = false;
+        updatePaginationUI('#requests-pagination', requestsState.page, false);
+        if (container)
+        {
+            const msg = document.createElement('p');
+            msg.className = 'table-empty-state';
+            msg.textContent = `Failed to load requests: ${err.message}`;
+            container.replaceChildren(msg);
+        }
+    }
+}
+
+function initRequestsList()
+{
+    const bar = document.querySelector('#requests-pagination');
+    bar?.querySelector('.btn-refresh')?.addEventListener('click', () => loadRequestsList(requestsState.page));
+    bar?.querySelector('.btn-prev')?.addEventListener('click', () => { if (requestsState.page > 1) loadRequestsList(requestsState.page - 1); });
+    bar?.querySelector('.btn-next')?.addEventListener('click', () => { if (requestsState.hasNextPage) loadRequestsList(requestsState.page + 1); });
+
+    // Any filter change goes back to page 1 (text boxes apply on Enter or when you leave the box)
+    document.querySelector('#requests-status-checklist')?.addEventListener('change', () => loadRequestsList(1));
+    for (const id of ['#requests-search', '#requests-city', '#requests-state'])
+    { document.querySelector(id)?.addEventListener('change', () => loadRequestsList(1)); }
+
+    document.querySelector('#requests-clear-btn')?.addEventListener('click', () => {
+        document.querySelectorAll('#requests-status-checklist input').forEach((cb) => { cb.checked = false; });
+        for (const id of ['#requests-search', '#requests-city', '#requests-state'])
+        { const el = document.querySelector(id); if (el) el.value = ''; }
+        loadRequestsList(1);
+    });
+
+    loadRequestsList(1);
+}
+
+// #endregion
+
 window.addEventListener('DOMContentLoaded', async () => {
     const ok = await checkExistingSession();
     if (ok) {
+        initRequestsList();
         initBoards();
     }
 });

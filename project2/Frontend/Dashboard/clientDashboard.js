@@ -1,6 +1,6 @@
 import { ADDRESS_TC, CLIENT_TC, tableLimit } from "../../Public/constants.js";
 import { getDashboardUrl, SSID_USER_TOKEN, SSID_USER_ID, fetchActiveRole, ROLES, fetchActiveClientID } from "../../Public/sessionMGMT.js";
-import { setBanner, setRefreshHighlighted, setupHeaderUI, updatePaginationUI } from "../Stylesheets/generalUIElements.js";
+import { createCellContent, formatHeaderLabel, getCheckedStatuses, setBanner, setRefreshHighlighted, setupHeaderUI, syncFilterDirtyState, updatePaginationUI } from "../Stylesheets/generalUIElements.js";
 
 const MASKED_CARD_RE = /^\*+\d{4}$/;
 const MASKED_CVV_RE = /^\*+$/;
@@ -188,7 +188,7 @@ function renderSecondaryAddresses(rows = [])
         li.className = "secondary-address-item";
 
         const addrLink = document.createElement("a");
-        addrLink.href = `../Dashboard/AddressView.html?${encodeURIComponent(ADDRESS_TC.addressID)}=${encodeURIComponent(addrID)}`;
+        addrLink.href = `../Dashboard/addressView.html?${encodeURIComponent(ADDRESS_TC.addressID)}=${encodeURIComponent(addrID)}`;
         addrLink.textContent = formattedAddr;
 
         const sep = document.createTextNode(" — ");
@@ -227,7 +227,7 @@ function createPortalActionsCell(row)
 
     if (projID != null && String(projID).trim() !== "") {
         const projLink = document.createElement("a");
-        projLink.href = `../Flooring/FlooringRequestProject.html?flooringProjectID=${encodeURIComponent(projID)}`;
+        projLink.href = `../Flooring/flooringProjectDetails.html?flooringProjectID=${encodeURIComponent(projID)}`;
         projLink.textContent = "[View Project Details]";
         projLink.className = "action-link";
         wrapper.appendChild(projLink);
@@ -239,7 +239,7 @@ function createPortalActionsCell(row)
         }
 
         const addrLink = document.createElement("a");
-        addrLink.href = `../Dashboard/AddressView.html?${encodeURIComponent(ADDRESS_TC.addressID)}=${encodeURIComponent(addrID)}`;
+        addrLink.href = `../Dashboard/addressView.html?${encodeURIComponent(ADDRESS_TC.addressID)}=${encodeURIComponent(addrID)}`;
         addrLink.textContent = "[View Address Details]";
         addrLink.className = "action-link";
         wrapper.appendChild(addrLink);

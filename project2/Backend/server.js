@@ -947,12 +947,11 @@ fetch('http://localhost:5050/flooringRequest/client/editAddress', {
 */
 app.post('/flooringRequest/client/editAddress', authenticateToken, async (request, response) => {
     const sessionClientID = request.userNumericalID;
-    const requestID = request.body?.[FLOORING_REQUEST_TC.requestID] ?? request.body?.requestID ?? null;
-    // const isContractor = request.role === ROLES.CONTRACTOR;
-    const isClient = request.role === ROLES.CLIENT;
+    const body = request.body ?? {};
+    const requestID = body[FLOORING_REQUEST_TC.requestID] ?? body.requestID ?? null;
 
-    if (!isClient) 
-    { return response.status(400).json({ success: false, valid: false, message: "Only the client can edit address details." }); }
+    if (request.role !== ROLES.CLIENT)
+    { return response.status(403).json({ success: false, valid: false, message: "Only the client can edit address details." }); }
 
     if (requestID === null || requestID === undefined || String(requestID).trim() === '') 
     { return response.status(400).json({ success: false, message: 'Request ID is required.' }); }
@@ -963,27 +962,29 @@ app.post('/flooringRequest/client/editAddress', authenticateToken, async (reques
         const reqDB = baseDB.getProjectRequestSRV();
         const clientDB = baseDB.getClientSRV();
 
-        const hasAccess = await reqDB.canClientAccessRequest(requestID, sessionClientID);
-        if (!hasAccess) { return response.status(403).json({ success: false, message: 'Access denied for this flooring request.' }); }
+        // Owner only, and only while the request is open with no accepted quote (same rule as rooms and photos)
+        const info = await loadRequestForViewer(request, response, requestID);
+        if (!info) return;
+        if (!info.canEdit)
+        { return response.status(409).json({ success: false, message: 'This request already has an accepted quote or is closed, so its address can no longer change.' }); }
 
-        // We can omit sending in the clientID here, because providing it checks if the client has access again
-        const flooringReq = await reqDB.getFlooringRequest(requestID);
-        if (!flooringReq) { return response.status(404).json({ success: false, message: 'Flooring request not found.' }); }
+        const flooringReq = await reqDB.getFlooringRequest(info.requestID);
+        if (!flooringReq?.length) { return response.status(404).json({ success: false, message: 'Flooring request not found.' }); }
 
-        const addrID = flooringReq[0]?.[FLOORING_REQUEST_TC.serviceAddressID];
+        const addrID = flooringReq[0][FLOORING_REQUEST_TC.serviceAddressID];
 
-        const allowedAddr = {
-            [ADDRESS_TC.street]: body[ADDRESS_TC.street],
-            [ADDRESS_TC.city]: body[ADDRESS_TC.city],
-            [ADDRESS_TC.state]: body[ADDRESS_TC.state],
-            [ADDRESS_TC.postalCode]: body[ADDRESS_TC.postalCode]
-        };
+        const allowedAddr = {};
+        for (const column of [ADDRESS_TC.street, ADDRESS_TC.city, ADDRESS_TC.state, ADDRESS_TC.postalCode])
+        { if (body[column] !== undefined) allowedAddr[column] = body[column]; }
 
-        const addrUpdateRes = await clientDB.updateAddress(allowedAddr, addrID, targetClientID, { requestID: requestID } );
-        const addr = await clientDB.getAddressById(addrUpdateRes.addressID);
+        const addrUpdateRes = await clientDB.updateAddress(allowedAddr, addrID, sessionClientID, { requestID: info.requestID, requestOnly: true });
+        if (!addrUpdateRes)
+        { return response.status(400).json({ success: false, message: 'Check the address: street, city, a 2-letter US state and a postal code are required.' }); }
+
+        const addr = await clientDB.getAddressById(addrUpdateRes.addressID ?? addrID);
         return response.status(200).json({ success: true, data: addr, message: "Address updated." });
     }
-    catch
+    catch (err)
     {
         console.error("Error in POST /flooringRequest/client/editAddress:", err);
         return response.status(500).json({ success: false, message: "Failed to update client's address details." });
@@ -1034,40 +1035,170 @@ fetch('/search/RequestID', {
 });
 */
 app.post('/search/RequestID', authenticateToken, async (request, response) => {
-    const sessionClientID = request.userNumericalID;
     const requestID = request.body?.[FLOORING_REQUEST_TC.requestID] ?? request.body?.requestID ?? null;
-    const isContractor = request.role === ROLES.CONTRACTOR;
 
     if (requestID === null || requestID === undefined || String(requestID).trim() === '') 
     { return response.status(400).json({ success: false, message: 'Request ID is required.' }); }
 
     try 
     {
-        const db = dbService.getInstance().getProjectRequestSRV();
+        // Anna can view any request, a client only their own (404 otherwise, so other clients' IDs aren't revealed)
+        const info = await loadRequestForViewer(request, response, requestID);
+        if (!info) return;
 
-        if (isContractor) 
-        {
-            const flooringReq = await db.getFlooringRequest(requestID);
-            if (!flooringReq) { return response.status(404).json({ success: false, message: 'Flooring request not found.' }); }
-            return response.status(200).json({ success: true, data: flooringReq });
-        }
+        const flooringReq = await dbService.getInstance().getProjectRequestSRV().getFlooringRequest(info.requestID);
+        if (!flooringReq?.length) { return response.status(404).json({ success: false, message: 'Flooring request not found.' }); }
 
-        if (!sessionClientID) 
-        { return response.status(401).json({ success: false, message: 'Authenticated client ID is missing.' }); }
-
-        const hasAccess = await db.canClientAccessRequest(requestID, sessionClientID);
-        if (!hasAccess) { return response.status(403).json({ success: false, message: 'Access denied for this flooring request.' }); }
-
-        // We can omit sending in the clientID here, because providing it checks if the client has access again
-        const flooringReq = await db.getFlooringRequest(requestID);
-        if (!flooringReq) { return response.status(404).json({ success: false, message: 'Flooring request not found.' }); }
-
-        return response.status(200).json({ success: true, data: flooringReq });
+        // What this viewer may do on the page. The endpoints check these again.
+        const isContractor = request.role === ROLES.CONTRACTOR;
+        const permissions = {
+            role: request.role,
+            canEdit: info.canEdit,                              // owning client, open request, no accepted quote
+            canCancel: info.canEdit,
+            canReject: isContractor && info.roomsCanChange,     // Anna, open request, no accepted quote
+            requestOpen: info.roomsCanChange
+        };
+        return response.status(200).json({ success: true, data: { flooringRequestData: flooringReq[0], permissions } });
     } 
     catch (err) 
     {
         console.error('Error in POST /search/RequestID:', err);
         return response.status(500).json({ success: false, message: 'Failed to retrieve flooring request details.' });
+    }
+});
+
+/* EXAMPLE USE on the FRONTEND (adminDashboard.html): Anna's list of all flooring requests, newest first.
+   Every filter is optional. statuses are the display statuses shown in the list (e.g. 'Under Negotiation').
+fetch('http://localhost:5050/search/FlooringRequests/1', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'user-session-token': token },
+    body: JSON.stringify({ statuses: ['Pending Review'], state: 'MI', city: 'Detroit', search: 'Tom' })
+});
+-> { success, page, data: [ { projectID, clientID, clientName, serviceAddress, submittedDate, proposedBudget, displayStatus } ] }
+   Up to 26 rows: a 26th row means there is a next page.
+*/
+app.post('/search/FlooringRequests/:page', authenticateToken, requireContractor, async (request, response) => {
+    const page = fixPage(request.params.page);
+    const { statuses = [], state = '', city = '', search = '' } = request.body ?? {};
+    try
+    {
+        const data = await dbService.getInstance().getProjectRequestSRV().getAllFlooringRequests({ page, statuses, state, city, search });
+        return response.json({ success: true, page, data });
+    }
+    catch (err)
+    {
+        console.error('POST /search/FlooringRequests/:page error:', err);
+        return response.status(500).json({ success: false, message: 'Failed to load the flooring requests.' });
+    }
+});
+
+/* EXAMPLE USE on the FRONTEND (newFlooringRequest.html, on load): can this client start a new request?
+fetch('http://localhost:5050/search/NewRequestEligibility', { headers: { 'user-session-token': token } });
+-> { success, data: { canCreate, openRequests, maxOpenRequests, outstandingBills, reasons: [ '...' ] } }
+*/
+app.get('/search/NewRequestEligibility', authenticateToken, async (request, response) => {
+    if (request.role !== ROLES.CLIENT)
+    { return response.status(403).json({ success: false, message: 'Only clients can create flooring requests.' }); }
+    try
+    {
+        const data = await dbService.getInstance().getProjectRequestSRV().getNewRequestEligibility(request.userNumericalID);
+        return response.json({ success: true, data });
+    }
+    catch (err)
+    {
+        console.error('GET /search/NewRequestEligibility error:', err);
+        return response.status(500).json({ success: false, message: 'Failed to check whether you can create a new request.' });
+    }
+});
+
+/* EXAMPLE USE on the FRONTEND (newFlooringRequest.html, on submit): does this client already have an active
+   request (submitted, negotiating or accepted) at this address? If so the page opens it instead.
+fetch('http://localhost:5050/search/ClientAddressRequest', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'user-session-token': token },
+    body: JSON.stringify({ address: { street: '12 Oak St', city: 'Detroit', state: 'MI', postalCode: '48201' } })
+});
+-> { success, data: { requestID } }   requestID is null when there is none
+*/
+app.post('/search/ClientAddressRequest', authenticateToken, async (request, response) => {
+    if (request.role !== ROLES.CLIENT)
+    { return response.status(403).json({ success: false, message: 'Only clients can create flooring requests.' }); }
+    try
+    {
+        const requestID = await dbService.getInstance().getProjectRequestSRV().findClientRequestAtAddress(request.userNumericalID, request.body?.address);
+        return response.json({ success: true, data: { [FLOORING_REQUEST_TC.requestID]: requestID } });
+    }
+    catch (err)
+    {
+        console.error('POST /search/ClientAddressRequest error:', err);
+        return response.status(500).json({ success: false, message: 'Failed to look up requests at this address.' });
+    }
+});
+
+/* EXAMPLE USE on the FRONTEND: the owning client saves the request's dates, budget and notes (send only what changed).
+fetch('http://localhost:5050/update/FlooringRequest', {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json', 'user-session-token': token },
+    body: JSON.stringify({ requestID: 6, changes: { preferredStartDate: '2027-01-10', preferredEndDate: '', proposedBudget: 4500, notes: 'Gate code 1234' } })
+});
+-> { success, data: { flooringRequestData } }
+*/
+app.patch('/update/FlooringRequest', authenticateToken, async (request, response) => {
+    if (request.role !== ROLES.CLIENT)
+    { return response.status(403).json({ success: false, error: 'Only the client who owns this request can change it.' }); }
+    try
+    {
+        const { requestID, changes = {} } = request.body ?? {};
+        const result = await dbService.getInstance().getProjectRequestSRV().updateRequestDetails(requestID, request.userNumericalID, changes);
+        return sendServiceResult(response, result, 200, result.ok ? { flooringRequestData: result.request } : undefined);
+    }
+    catch (err)
+    {
+        console.error('PATCH /update/FlooringRequest error:', err);
+        return response.status(500).json({ success: false, error: 'Failed to update the request.' });
+    }
+});
+
+/* EXAMPLE USE on the FRONTEND: the owning client cancels an open request
+fetch('http://localhost:5050/update/FlooringRequest/cancel', {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json', 'user-session-token': token },
+    body: JSON.stringify({ requestID: 6 })
+});
+*/
+app.patch('/update/FlooringRequest/cancel', authenticateToken, async (request, response) => {
+    if (request.role !== ROLES.CLIENT)
+    { return response.status(403).json({ success: false, error: 'Only the client who owns this request can cancel it.' }); }
+    try
+    {
+        const result = await dbService.getInstance().getProjectRequestSRV().cancelRequest(request.body?.requestID, request.userNumericalID);
+        return sendServiceResult(response, result, 200, result.ok ? { flooringRequestData: result.request } : undefined);
+    }
+    catch (err)
+    {
+        console.error('PATCH /update/FlooringRequest/cancel error:', err);
+        return response.status(500).json({ success: false, error: 'Failed to cancel the request.' });
+    }
+});
+
+/* EXAMPLE USE on the FRONTEND: Anna rejects an open request with a reason
+fetch('http://localhost:5050/update/FlooringRequest/reject', {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json', 'user-session-token': token },
+    body: JSON.stringify({ requestID: 6, rejectionReason: 'We do not service this area.' })
+});
+*/
+app.patch('/update/FlooringRequest/reject', authenticateToken, requireContractor, async (request, response) => {
+    try
+    {
+        const { requestID, rejectionReason } = request.body ?? {};
+        const result = await dbService.getInstance().getProjectRequestSRV().rejectRequest(requestID, rejectionReason);
+        return sendServiceResult(response, result, 200, result.ok ? { flooringRequestData: result.request } : undefined);
+    }
+    catch (err)
+    {
+        console.error('PATCH /update/FlooringRequest/reject error:', err);
+        return response.status(500).json({ success: false, error: 'Failed to reject the request.' });
     }
 });
 
@@ -1148,18 +1279,18 @@ app.post('/search/Quotes/total', authenticateToken, async (request, response) =>
     const requestID = request.body?.[FLOORING_REQUEST_TC.requestID] ?? request.body?.requestID ?? null;
     const isContractor = request.role === ROLES.CONTRACTOR;
 
-    if (!isContractor) 
-    {
-        if (!sessionClientID) { return response.status(401).json({ success: false, message: 'Authenticated client ID is missing.' }); }
-
-        const hasAccess = await baseDB.getProjectRequestSRV().canClientAccessRequest(requestID, sessionClientID);
-        if (!hasAccess) { return response.status(403).json({ success: false, message: "Access denied for this flooring request's quote totals." }); }
-    }
-
     try
     {
         const baseDB = dbService.getInstance();
         const financialSRV = baseDB.getFinancialSRV();        
+
+        if (!isContractor) 
+        {
+            if (!sessionClientID) { return response.status(401).json({ success: false, message: 'Authenticated client ID is missing.' }); }
+
+            const hasAccess = await baseDB.getProjectRequestSRV().canClientAccessRequest(requestID, sessionClientID);
+            if (!hasAccess) { return response.status(403).json({ success: false, message: "Access denied for this flooring request's quote totals." }); }
+        }
 
         const quotesTot = await financialSRV.getTotalRequestQuotes(requestID);
         return response.status(200).json({ success: true, data: quotesTot });
@@ -1171,25 +1302,131 @@ app.post('/search/Quotes/total', authenticateToken, async (request, response) =>
     }
 });
 
-/* EXAMPLE USE on the FRONTEND
+// #region QUOTE WORKFLOW (Part B)
+
+/* EXAMPLE USE on the FRONTEND: Anna changes an open quote's proposed dates or note (send only what changed)
 await fetch(`http://localhost:5050/update/Quotes`, {
     method: "POST",
-    headers: {
-        "Content-Type": "application/json",
-        [SSID_USER_TOKEN]: token
-    },
-    body: JSON.stringify({
-        requestID,
-        
-    })
+    headers: { "Content-Type": "application/json", [SSID_USER_TOKEN]: token },
+    body: JSON.stringify({ quoteID: 12, changes: { proposedStartDate: '2027-01-10', proposedEndDate: '', note: 'Price includes trim.' } })
 });
 */
 app.post('/update/Quotes', authenticateToken, requireContractor, async (request, response) => {
-    // const sessionClientID = request.userNumericalID;
-    const requestID = request.body?.[FLOORING_REQUEST_TC.requestID] ?? request.body?.requestID ?? null;
-    
-
+    try
+    {
+        const { quoteID, changes = {} } = request.body ?? {};
+        const result = await dbService.getInstance().getFinancialSRV().updateQuoteDetails(quoteID, changes);
+        return sendServiceResult(response, result, 200, result.ok ? { quoteID: result.quoteID } : undefined);
+    }
+    catch (err)
+    {
+        console.error('POST /update/Quotes error:', err);
+        return response.status(500).json({ success: false, error: 'Failed to update the quote.' });
+    }
 });
+
+/* EXAMPLE USE on the FRONTEND: Anna sends a quote with its line items. revisesQuoteID is set when she revises an
+   open quote: the new quote replaces it (the old one becomes superseded). The request moves to negotiating.
+await fetch(`http://localhost:5050/insert/Quote`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", [SSID_USER_TOKEN]: token },
+    body: JSON.stringify({
+        requestID: 6, revisesQuoteID: null,
+        quote: { proposedStartDate: '2027-01-10', proposedEndDate: '2027-01-12', note: 'Includes removal.' },
+        items: [ { itemType: 'material', productID: 3, description: 'Oak plank - Kitchen', baseQuantity: 150, wastePct: 10, unitPrice: 6.5 },
+                 { itemType: 'labor', description: 'Installation - Kitchen', baseQuantity: 150, unitPrice: 3 } ]
+    })
+});
+-> 201 { success, data: { quoteID } }
+*/
+app.post('/insert/Quote', authenticateToken, requireContractor, async (request, response) => {
+    try
+    {
+        const { requestID, quote = {}, items = [], revisesQuoteID = null } = request.body ?? {};
+        const result = await dbService.getInstance().getFinancialSRV().createQuote(requestID, quote, items, { revisesQuoteID });
+        return sendServiceResult(response, result, 201, result.ok ? { quoteID: result.quoteID } : undefined);
+    }
+    catch (err)
+    {
+        console.error('POST /insert/Quote error:', err);
+        return response.status(500).json({ success: false, error: 'Failed to save the quote.' });
+    }
+});
+
+/* EXAMPLE USE on the FRONTEND: Anna withdraws an open quote
+fetch('http://localhost:5050/update/Quote/withdraw', { method: 'PATCH', headers: {...}, body: JSON.stringify({ quoteID: 12 }) });
+*/
+app.patch('/update/Quote/withdraw', authenticateToken, requireContractor, async (request, response) => {
+    try
+    {
+        const result = await dbService.getInstance().getFinancialSRV().withdrawQuote(request.body?.quoteID);
+        return sendServiceResult(response, result, 200, result.ok ? { quoteID: result.quoteID } : undefined);
+    }
+    catch (err)
+    {
+        console.error('PATCH /update/Quote/withdraw error:', err);
+        return response.status(500).json({ success: false, error: 'Failed to withdraw the quote.' });
+    }
+});
+
+/* EXAMPLE USE on the FRONTEND: the client accepts (creates the installation order) or rejects an open quote
+fetch('http://localhost:5050/update/Quote/respond', { method: 'PATCH', headers: {...}, body: JSON.stringify({ quoteID: 12, decision: 'accept' }) });
+-> { success, data: { quoteID, status, orderID } }   orderID only when accepted
+*/
+app.patch('/update/Quote/respond', authenticateToken, async (request, response) => {
+    if (request.role !== ROLES.CLIENT)
+    { return response.status(403).json({ success: false, error: 'Only the client who owns this request can accept or reject its quotes.' }); }
+    try
+    {
+        const { quoteID, decision } = request.body ?? {};
+        const result = await dbService.getInstance().getFinancialSRV().respondToQuote(quoteID, request.userNumericalID, decision);
+        return sendServiceResult(response, result, 200, result.ok ? { quoteID: result.quoteID, status: result.status, orderID: result.orderID ?? null } : undefined);
+    }
+    catch (err)
+    {
+        console.error('PATCH /update/Quote/respond error:', err);
+        const message = /accepted quote/i.test(String(err?.message)) ? 'This request already has an accepted quote.' : 'Failed to answer the quote.';
+        return response.status(500).json({ success: false, error: message });
+    }
+});
+
+/* EXAMPLE USE on the FRONTEND: the client or Anna sends a negotiation message on an open quote
+fetch('http://localhost:5050/insert/Negotiation', { method: 'POST', headers: {...}, body: JSON.stringify({ quoteID: 12, messageText: 'Can it be under $3,000?' }) });
+*/
+app.post('/insert/Negotiation', authenticateToken, async (request, response) => {
+    try
+    {
+        const { quoteID, messageText } = request.body ?? {};
+        if (quoteID === undefined || quoteID === null || quoteID === '')
+        { return response.status(400).json({ success: false, error: 'Choose the quote this message is about.' }); }
+        const sender = request.role === ROLES.CONTRACTOR ? 'contractor' : 'client';
+        const result = await dbService.getInstance().getFinancialSRV().addQuoteMessage(quoteID, sender, request.userNumericalID, messageText);
+        return sendServiceResult(response, result, 201, result.ok ? { negotiationID: result.negotiationID } : undefined);
+    }
+    catch (err)
+    {
+        console.error('POST /insert/Negotiation error:', err);
+        return response.status(500).json({ success: false, error: 'Failed to send the message.' });
+    }
+});
+
+/* EXAMPLE USE on the FRONTEND: products for the quote editor (name, category, price, pricing unit)
+fetch('http://localhost:5050/search/QuoteProductOptions', { headers: { 'user-session-token': token } });
+*/
+app.get('/search/QuoteProductOptions', authenticateToken, async (request, response) => {
+    try
+    {
+        const products = await dbService.getInstance().getFinancialSRV().getQuoteProductOptions();
+        return response.json({ success: true, data: products });
+    }
+    catch (err)
+    {
+        console.error('GET /search/QuoteProductOptions error:', err);
+        return response.status(500).json({ success: false, error: 'Failed to load the products.' });
+    }
+});
+
+// #endregion QUOTE WORKFLOW
 
 /* EXAMPLE USE on the FRONTEND
 await fetch(`http://localhost:5050/search/Bills/${batch}`, {

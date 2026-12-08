@@ -1,6 +1,7 @@
 import { QUOTE_ITEM_TC, QUOTE_ITEM_TN, QUOTE_TC, QUOTE_TN, QUOTE_ITEM_TC_ALIAS, QUOTE_TC_ALIAS, ADDRESS_TC, sanitizeInteger, FLOORING_REQUEST_TC } from "../../Public/constants.js";
 import { fetchActiveRole, getDashboardUrl, removeSessionStorageContents, ROLES, signOutBackend, SSID_USER_ID, SSID_USER_TOKEN } from "../../Public/sessionMGMT.js";
 import { createCellContent, formatHeaderLabel, setBanner, setupHeaderUI, updatePaginationUI } from "../Stylesheets/generalUIElements.js";
+import { refreshRoomsAndPhotos } from "./roomsAndPhotos.js";
 
 async function checkExistingSession() {
     const token = sessionStorage.getItem(SSID_USER_TOKEN);
@@ -14,6 +15,8 @@ async function checkExistingSession() {
 const state = {
     [ADDRESS_TC.addressID]: null,
     [FLOORING_REQUEST_TC.requestID]: null,
+    request: null,          // the FlooringRequest row as last loaded
+    permissions: null,      // { role, canEdit, canCancel, canReject, requestOpen } from POST /search/RequestID
 
     quotes: {
         currentBatch: 1,
@@ -70,7 +73,8 @@ async function acquireAndSetProjectRequestDetails(requestID) {
 
         const requestResData = await requestRes.json().catch(() => ({}));
         if (!requestRes.ok || requestResData.success === false) {
-            setBanner(requestResData.message || `Failed to load flooring request details (${requestRes.status}).`);
+            setBanner(requestResData.message || requestResData.error || `Failed to load flooring request details (${requestRes.status}).`);
+            applyRolePermissions(null);
             return null;
         }
 
@@ -80,7 +84,10 @@ async function acquireAndSetProjectRequestDetails(requestID) {
             true
         );
 
+        state.request = req;
+        state.permissions = requestResData.data?.permissions ?? null;
         renderFlooringRequestDetails(req);
+        applyRolePermissions(state.permissions);
 
         const addressID = sanitizeInteger(
             req[FLOORING_REQUEST_TC.serviceAddressID] ?? req.addressID,
@@ -104,9 +111,7 @@ function renderFlooringRequestDetails(flooringRequestData) {
         "req-detail-id": req[FLOORING_REQUEST_TC.requestID] ?? req.requestID,
         "req-detail-client-id": req[FLOORING_REQUEST_TC.clientID] ?? req.clientID,
         "req-detail-address-id": req[FLOORING_REQUEST_TC.serviceAddressID] ?? req.addressID,
-        "req-detail-submitted-at": req[FLOORING_REQUEST_TC.submittedAt] ?? req.submittedAt,
-        "req-detail-start-date": req[FLOORING_REQUEST_TC.preferredStartDate] ?? req.preferredStartDate,
-        "req-detail-end-date": req[FLOORING_REQUEST_TC.preferredEndDate] ?? req.preferredEndDate,
+        "req-detail-submitted-at": formatDateTime(req[FLOORING_REQUEST_TC.submittedAt] ?? req.submittedAt),
         "req-detail-status": req[FLOORING_REQUEST_TC.status] ?? req.status
     };
 
@@ -115,10 +120,15 @@ function renderFlooringRequestDetails(flooringRequestData) {
         if (el) el.textContent = val != null && String(val).trim() !== "" ? String(val) : "—";
     }
 
+    // <input type="date"> needs 'YYYY-MM-DD' in .value
+    if (req_detail_start_date) req_detail_start_date.value = toDateInputValue(req[FLOORING_REQUEST_TC.preferredStartDate] ?? req.preferredStartDate);
+    if (req_detail_end_Date) req_detail_end_Date.value = toDateInputValue(req[FLOORING_REQUEST_TC.preferredEndDate] ?? req.preferredEndDate);
+
     const budgetEl = document.getElementById("req-detail-budget");
     if (budgetEl) {
         const rawBudget = req[FLOORING_REQUEST_TC.proposedBudget] ?? req.proposedBudget;
-        const displayBudget = rawBudget != null && String(rawBudget).trim() !== "" ? String(rawBudget) : "—";
+        const hasBudget = rawBudget != null && String(rawBudget).trim() !== "";
+        const displayBudget = hasBudget ? String(rawBudget) : (budgetEl.tagName === "INPUT" ? "" : "—");
         if ("value" in budgetEl && budgetEl.tagName !== "SPAN") {
             budgetEl.value = displayBudget;
         } else {
@@ -209,6 +219,218 @@ function renderAddressDetails(addressData)
 
 // #endregion
 
+// #region EDITING BY ROLE (client edits/cancels, Anna rejects)
+
+/** A MySQL DATE as it arrives in JSON ("2026-12-20T05:00:00.000Z" or "2026-12-20") -> "2026-12-20" for a date input.
+ * The server's Date is local midnight, so the local calendar day is the right one. */
+function toDateInputValue(val) {
+    if (val == null || String(val).trim() === "") return "";
+    const text = String(val);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(text)) return text;
+    const d = new Date(text);
+    if (Number.isNaN(d.getTime())) return "";
+    const pad = (n) => String(n).padStart(2, "0");
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+function formatDateTime(val) {
+    if (val == null || String(val).trim() === "") return "";
+    const d = new Date(val);
+    return Number.isNaN(d.getTime()) ? String(val) : d.toLocaleString();
+}
+
+function setStatusText(elementId, text = "", isError = false) {
+    const el = document.getElementById(elementId);
+    if (!el) return;
+    el.textContent = text;
+    el.classList.toggle("error-message", Boolean(isError));
+}
+
+function makeButton(id, label, className, onClick) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.id = id;
+    btn.className = className;
+    btn.textContent = label;
+    btn.addEventListener("click", onClick);
+    return btn;
+}
+
+/** Sends JSON to the server with the session token. Returns { ok, data, message }. */
+async function sendJson(method, path, body) {
+    const token = sessionStorage.getItem(SSID_USER_TOKEN);
+    try {
+        const res = await fetch(`http://localhost:5050${path}`, {
+            method,
+            headers: { "Content-Type": "application/json", [SSID_USER_TOKEN]: token, "html-origin": "FlooringProjectDetails.html" },
+            body: JSON.stringify(body)
+        });
+        const json = await res.json().catch(() => ({}));
+        const ok = res.ok && json.success !== false;
+        return { ok, data: json.data, message: json.message || json.error || (ok ? "" : `Request failed (${res.status}).`) };
+    } catch (err) {
+        return { ok: false, data: null, message: err?.message || "Network error." };
+    }
+}
+
+const CLIENT_EDITABLE_IDS = [
+    "addr-street", "addr-city", "addr-state", "addr-postal-code",
+    "req-detail-start-date", "req-detail-end-date", "req-detail-budget", "req-detail-notes"
+];
+
+/** Locks or unlocks the address and overview inputs for this viewer and shows the matching buttons.
+ * Only the owning client may edit, and only while the request is open with no accepted quote.
+ * Anna sees everything read-only, plus the rejection panel while the request is open. */
+function applyRolePermissions(permissions) {
+    const canEdit = Boolean(permissions?.canEdit);
+
+    for (const id of CLIENT_EDITABLE_IDS) {
+        const el = document.getElementById(id);
+        if (el) el.disabled = !canEdit;
+    }
+
+    // Client buttons
+    const addressActions = document.getElementById("address-actions-container");
+    const requestActions = document.getElementById("request-actions-container");
+    if (addressActions) {
+        addressActions.replaceChildren();
+        if (canEdit) addressActions.append(makeButton("save-address-btn", "Save Address", "btn-primary", saveAddress));
+    }
+    if (requestActions) {
+        requestActions.replaceChildren();
+        if (canEdit) requestActions.append(makeButton("save-request-btn", "Save Request Details", "btn-primary", saveRequestDetails));
+        if (permissions?.canCancel) requestActions.append(makeButton("cancel-request-btn", "Cancel Request", "btn-danger", cancelRequest));
+    }
+
+    if (permissions?.role === ROLES.CLIENT && !canEdit) {
+        const status = state.request?.[FLOORING_REQUEST_TC.status] ?? "closed";
+        setStatusText("request-message", `This request is ${status}${status === "negotiating" ? " with an accepted quote" : ""}, so its details can no longer change.`);
+    }
+
+    renderRejectionPanel(permissions);
+}
+
+/** Anna's "Request Decision / Rejection" panel: a reason box and a Reject button while the request is open. */
+function renderRejectionPanel(permissions) {
+    const card = document.getElementById("admin-rejection-card");
+    const controls = document.getElementById("admin-rejection-controls");
+    if (!card || !controls) return;
+
+    const isContractor = permissions?.role === ROLES.CONTRACTOR;
+    card.hidden = !isContractor;
+    controls.replaceChildren();
+    if (!isContractor) return;
+
+    if (!permissions.canReject) {
+        const status = state.request?.[FLOORING_REQUEST_TC.status] ?? "closed";
+        setStatusText("rejection-message", `This request is ${status}${status === "negotiating" ? " with an accepted quote" : ""}, so it can no longer be rejected.`);
+        return;
+    }
+
+    const label = document.createElement("label");
+    label.htmlFor = "rejection-reason-input";
+    label.className = "detail-label";
+    label.textContent = "Reason for rejecting (the client will see this):";
+
+    const reason = document.createElement("textarea");
+    reason.id = "rejection-reason-input";
+    reason.rows = 3;
+    reason.placeholder = "e.g. We do not service this area.";
+
+    controls.append(label, reason, makeButton("reject-request-btn", "Reject Request", "btn-danger", rejectRequest));
+    setStatusText("rejection-message", "");
+}
+
+/** After a change: show the new row, re-apply the locks, and reload rooms and photos (they lock with the request). */
+async function afterRequestChanged(updatedRequest) {
+    if (updatedRequest) state.request = updatedRequest;
+    await acquireAndSetProjectRequestDetails(state[FLOORING_REQUEST_TC.requestID]);
+    await refreshRoomsAndPhotos();
+    // The quotes section (quotesSection.js) reloads too: cancelling or rejecting closes the open quotes
+    window.dispatchEvent(new CustomEvent("flooring-request-changed", { detail: { source: "details" } }));
+}
+
+// A quote was sent or accepted (quotesSection.js): the status changed, and accepting locks the details, rooms and photos
+window.addEventListener("flooring-request-changed", async (event) => {
+    if (event.detail?.source !== "quotes" || !state[FLOORING_REQUEST_TC.requestID]) return;
+    await acquireAndSetProjectRequestDetails(state[FLOORING_REQUEST_TC.requestID]);
+    await refreshRoomsAndPhotos();
+});
+
+async function saveRequestDetails() {
+    setStatusText("request-message", "");
+    const start = req_detail_start_date?.value ?? "";
+    const end = req_detail_end_Date?.value ?? "";
+    const budget = document.getElementById("req-detail-budget")?.value ?? "";
+
+    if (!start) return setStatusText("request-message", "Enter a preferred start date.", true);
+    if (end && end < start) return setStatusText("request-message", "The preferred end date cannot be before the start date.", true);
+    if (!(Number(budget) > 0)) return setStatusText("request-message", "Enter a budget greater than $0.", true);
+
+    const changes = {
+        [FLOORING_REQUEST_TC.preferredStartDate]: start,
+        [FLOORING_REQUEST_TC.preferredEndDate]: end,
+        [FLOORING_REQUEST_TC.proposedBudget]: Number(budget),
+        [FLOORING_REQUEST_TC.notes]: req_detail_notes?.value ?? ""
+    };
+
+    const btn = document.getElementById("save-request-btn");
+    if (btn) btn.disabled = true;
+    const result = await sendJson("PATCH", "/update/FlooringRequest", { [FLOORING_REQUEST_TC.requestID]: state[FLOORING_REQUEST_TC.requestID], changes });
+    if (btn) btn.disabled = false;
+
+    if (!result.ok) return setStatusText("request-message", result.message, true);
+    await afterRequestChanged(result.data?.flooringRequestData);
+    setStatusText("request-message", "Request details saved.");
+}
+
+async function cancelRequest() {
+    setStatusText("request-message", "");
+    if (!window.confirm("Cancel this flooring request? This cannot be undone.")) return;
+
+    const result = await sendJson("PATCH", "/update/FlooringRequest/cancel", { [FLOORING_REQUEST_TC.requestID]: state[FLOORING_REQUEST_TC.requestID] });
+    if (!result.ok) return setStatusText("request-message", result.message, true);
+    await afterRequestChanged(result.data?.flooringRequestData);
+    setStatusText("request-message", "This request has been cancelled.");
+    setStatusText("address-message", "");
+}
+
+async function saveAddress() {
+    setStatusText("address-message", "");
+    const body = {
+        [FLOORING_REQUEST_TC.requestID]: state[FLOORING_REQUEST_TC.requestID],
+        [ADDRESS_TC.street]: addr_street?.value.trim() ?? "",
+        [ADDRESS_TC.city]: addr_city?.value.trim() ?? "",
+        [ADDRESS_TC.state]: addr_state?.value.trim().toUpperCase() ?? "",
+        [ADDRESS_TC.postalCode]: addr_postal_code?.value.trim() ?? ""
+    };
+    if (!body[ADDRESS_TC.street] || !body[ADDRESS_TC.city] || !/^[A-Z]{2}$/.test(body[ADDRESS_TC.state]) || !body[ADDRESS_TC.postalCode])
+    { return setStatusText("address-message", "Fill out street, city, a 2-letter state and postal code.", true); }
+
+    const btn = document.getElementById("save-address-btn");
+    if (btn) btn.disabled = true;
+    const result = await sendJson("POST", "/flooringRequest/client/editAddress", body);
+    if (btn) btn.disabled = false;
+
+    if (!result.ok) return setStatusText("address-message", result.message, true);
+    await afterRequestChanged(null);
+    setStatusText("address-message", "Address saved.");
+}
+
+async function rejectRequest() {
+    setStatusText("rejection-message", "");
+    const reason = document.getElementById("rejection-reason-input")?.value.trim() ?? "";
+    if (!reason) return setStatusText("rejection-message", "Enter a reason for the rejection.", true);
+    if (!window.confirm("Reject this request? The client will see your reason.")) return;
+
+    const result = await sendJson("PATCH", "/update/FlooringRequest/reject", { [FLOORING_REQUEST_TC.requestID]: state[FLOORING_REQUEST_TC.requestID], [FLOORING_REQUEST_TC.rejectionReason]: reason });
+    if (!result.ok) return setStatusText("rejection-message", result.message, true);
+    await afterRequestChanged(result.data?.flooringRequestData);
+    setStatusText("rejection-message", "The request has been rejected.");
+}
+
+// #endregion
+
 // #region QUOTES, NEGOTIATIONS, ORDERS,  BILLS
 
 const subsectionRefreshButtons = {
@@ -278,5 +500,6 @@ window.addEventListener("DOMContentLoaded", async () => {
     if (detailsSection) detailsSection.hidden = false;
     if (financialSection) financialSection.hidden = false;
 
+    applyRolePermissions(null);   // read-only until we know who is viewing
     await acquireAndSetProjectRequestDetails(requestID);
 });

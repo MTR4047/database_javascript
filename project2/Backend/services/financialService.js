@@ -748,7 +748,7 @@ export default class FinancialService
         const placeholders = normIds.map(() => "?").join(", ");
         const sql = `SELECT qi.* FROM ${QUOTE_ITEM_TN} qi
             WHERE qi.${QUOTE_TC.quoteID} IN (${placeholders})
-            ORDER BY qi.${QUOTE_TC.quoteID} ASC, qi.${QUOTE_ITEM_TC.lineNumber ?? "lineNumber"} ASC, qi.${QUOTE_ITEM_TC.quoteItemID ?? "quoteItemID"} ASC
+            ORDER BY qi.${QUOTE_TC.quoteID} ASC, qi.${QUOTE_ITEM_TC.lineNumber ?? "lineNumber"} ASC
         `;
 
         const rows = await this.runQuery(sql, normIds);
@@ -1526,4 +1526,317 @@ export default class FinancialService
     // #endregion OPERATIONAL FUNCTIONS
 
     // #endregion
+
+    // #region QUOTE WORKFLOW (Part B: create, edit, revise, withdraw, accept/reject, negotiation messages)
+    // A quote is "open" while the client can still answer it. Anna sends a quote (pending); a client's message on it
+    // marks it countered; Anna either edits it, sends a revised version (the old one becomes superseded) or withdraws it
+    // (cancelled); the client accepts it (which creates the installation order) or rejects it.
+    static OPEN_QUOTE_STATUSES = Object.freeze([ 'pending', 'countered' ]);
+    static QUOTE_ITEM_TYPES = Object.freeze([ 'material', 'removal', 'labor', 'underlayment', 'trim', 'stairs', 'delivery', 'charge', 'discount' ]);
+    static MAX_QUOTE_ITEMS = 50;
+    static MAX_MESSAGE_LENGTH = 2000;
+    static #MAX_AMOUNT = 99999999.99;
+
+    /** 'YYYY-MM-DD' from a date input, or undefined if it isn't a real date. Kept as text so it can't shift a day. */
+    static #dateText(val)
+    {
+        if (typeof val !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(val.trim())) return undefined;
+        const text = val.trim();
+        const [y, m, d] = text.split('-').map(Number);
+        const check = new Date(Date.UTC(y, m - 1, d));
+        return check.getUTCFullYear() === y && check.getUTCMonth() === m - 1 && check.getUTCDate() === d ? text : undefined;
+    }
+
+    /** A DATE column as read from MySQL (Date at local midnight, or text) -> 'YYYY-MM-DD', or null. */
+    static #storedDateText(val)
+    {
+        if (val === null || val === undefined || val === '') return null;
+        if (val instanceof Date)
+        {
+            const pad = (n) => String(n).padStart(2, '0');
+            return `${val.getFullYear()}-${pad(val.getMonth() + 1)}-${pad(val.getDate())}`;
+        }
+        return String(val).slice(0, 10);
+    }
+
+    static #money(val)
+    {
+        if (val === null || val === undefined || (typeof val === 'string' && val.trim() === '')) return undefined;
+        const num = Number(val);
+        if (!Number.isFinite(num) || Math.abs(num) > FinancialService.#MAX_AMOUNT) return undefined;
+        return Math.round(num * 100) / 100;
+    }
+
+    /** Checks the quote's dates and note. With partial = true only the fields present in `raw` are checked and returned.
+     * @returns {{ values: Object } | { errors: string[] }} */
+    #prepareQuoteDetails(raw = {}, { partial = false, current = null } = {})
+    {
+        const Q = FinancialService.QUOTE_SRV_TC;
+        const has = (col) => raw && Object.prototype.hasOwnProperty.call(raw, col);
+        const values = {}; const errors = [];
+
+        if (!partial || has(Q.proposedStartDate))
+        {
+            const start = FinancialService.#dateText(raw[Q.proposedStartDate]);
+            if (!start) errors.push('Enter a valid proposed start date.'); else values[Q.proposedStartDate] = start;
+        }
+        if (!partial || has(Q.proposedEndDate))
+        {
+            const rawEnd = raw[Q.proposedEndDate];
+            const end = rawEnd === undefined || rawEnd === null || rawEnd === '' ? null : FinancialService.#dateText(rawEnd);
+            if (end === undefined) errors.push('The proposed end date is not a valid date.'); else values[Q.proposedEndDate] = end;
+        }
+        if (!partial || has(Q.note))
+        {
+            const note = raw[Q.note];
+            if (note !== undefined && note !== null && typeof note !== 'string') errors.push('The note must be text.');
+            else values[Q.note] = typeof note === 'string' && note.trim() !== '' ? note.trim().slice(0, 5000) : null;
+        }
+
+        const start = values[Q.proposedStartDate] ?? FinancialService.#storedDateText(current?.[Q.proposedStartDate]);
+        const end = has(Q.proposedEndDate) || !partial ? values[Q.proposedEndDate] : FinancialService.#storedDateText(current?.[Q.proposedEndDate]);
+        if (!errors.length && start && end && end < start) errors.push('The proposed end date cannot be before the start date.');
+
+        return errors.length ? { errors } : { values };
+    }
+
+    /** Checks the line items sent from the quote editor and numbers them 1, 2, 3...
+     * Each: { itemType, description, baseQuantity, wastePct (optional, 0-100), unitPrice, productID (required for material) }
+     * @returns {Promise<{ items: Object[] } | { errors: string[] }>} */
+    async #prepareQuoteItems(rawItems)
+    {
+        const I = FinancialService.QUOTE_ITEM_SRV_TC;
+        if (!Array.isArray(rawItems) || rawItems.length === 0) return { errors: [ 'Add at least one line item.' ] };
+        if (rawItems.length > FinancialService.MAX_QUOTE_ITEMS) return { errors: [ `A quote can have at most ${FinancialService.MAX_QUOTE_ITEMS} line items.` ] };
+
+        const items = []; const errors = [];
+        rawItems.forEach((raw, index) => {
+            const label = `Line ${index + 1}`;
+            raw = raw && typeof raw === 'object' ? raw : {};
+
+            const itemType = typeof raw[I.itemType] === 'string' ? raw[I.itemType].trim().toLowerCase() : '';
+            if (!FinancialService.QUOTE_ITEM_TYPES.includes(itemType)) { errors.push(`${label}: choose a valid item type.`); return; }
+
+            const description = typeof raw[I.description] === 'string' ? raw[I.description].trim().slice(0, 500) : '';
+            if (!description) errors.push(`${label}: enter a description.`);
+
+            const baseQuantity = FinancialService.#money(raw[I.baseQuantity]);
+            if (baseQuantity === undefined || baseQuantity <= 0) errors.push(`${label}: the quantity must be greater than 0.`);
+
+            const wasteRaw = raw[I.wastePct];
+            const wastePct = wasteRaw === undefined || wasteRaw === null || wasteRaw === '' ? 0 : FinancialService.#money(wasteRaw);
+            if (wastePct === undefined || wastePct < 0 || wastePct > 100) errors.push(`${label}: waste % must be between 0 and 100.`);
+
+            const unitPrice = FinancialService.#money(raw[I.unitPrice]);
+            if (unitPrice === undefined) errors.push(`${label}: enter a unit price.`);
+            else if (itemType === 'discount' && unitPrice > 0) errors.push(`${label}: a discount's unit price must be 0 or negative (e.g. -150).`);
+            else if (itemType !== 'discount' && unitPrice < 0) errors.push(`${label}: the unit price cannot be negative (use a discount line instead).`);
+
+            const productRaw = raw[I.productID];
+            const productID = productRaw === undefined || productRaw === null || productRaw === '' ? null : sanitizeInteger(productRaw, true);
+            if (productID !== null && typeof productID !== 'number') errors.push(`${label}: choose a valid product.`);
+            else if (itemType === 'material' && !productID) errors.push(`${label}: a material line needs a product.`);
+
+            items.push({ [I.lineNumber]: index + 1, [I.itemType]: itemType, [I.description]: description, [I.baseQuantity]: baseQuantity, [I.wastePct]: wastePct, [I.unitPrice]: unitPrice, [I.productID]: typeof productID === 'number' ? productID : null });
+        });
+        if (errors.length) return { errors };
+
+        // Every product used must exist
+        const productIDs = [...new Set(items.map((item) => item[I.productID]).filter(Boolean))];
+        if (productIDs.length)
+        {
+            const rows = await this.runQuery(`SELECT productID FROM FlooringProduct WHERE productID IN (${productIDs.map(() => '?').join(', ')})`, productIDs);
+            const found = new Set((rows ?? []).map((row) => Number(row.productID)));
+            const missing = productIDs.filter((id) => !found.has(id));
+            if (missing.length) return { errors: [ `Product ${missing.join(', ')} no longer exists. Choose another product.` ] };
+        }
+        return { items };
+    }
+
+    /** The quote with its request's owner and status, or null. */
+    async getQuoteContext(quoteID)
+    {
+        const Q = FinancialService.QUOTE_SRV_TC; const QT = FinancialService.QUOTE_SRV_TN;
+        const id = sanitizeInteger(quoteID, true);
+        if (!id) return null;
+        const rows = await this.runQuery(`
+            SELECT q.*, r.clientID AS requestClientID, r.status AS requestStatus,
+                   EXISTS (SELECT 1 FROM ${QT} q2 WHERE q2.${Q.requestID} = q.${Q.requestID} AND q2.${Q.status} = 'accepted') AS requestHasAcceptedQuote
+            FROM ${QT} q JOIN FlooringRequest r ON r.requestID = q.${Q.requestID}
+            WHERE q.${Q.quoteID} = ? LIMIT 1`, [id]);
+        if (!rows?.[0]) return null;
+        rows[0].requestHasAcceptedQuote = Boolean(rows[0].requestHasAcceptedQuote);
+        return rows[0];
+    }
+
+    /** Runs fn inside BEGIN/COMMIT on the shared connection, rolling back if it throws. */
+    async #inTransaction(fn)
+    {
+        await this.runQuery('BEGIN;');
+        try
+        {
+            const result = await fn();
+            await this.runQuery('COMMIT;');
+            return result;
+        }
+        catch (err)
+        {
+            try { await this.runQuery('ROLLBACK;'); } catch (rollbackErr) { console.error('ROLLBACK failed:', rollbackErr); }
+            throw err;
+        }
+    }
+
+    /** A request Anna can still quote: it exists, is submitted or negotiating, and has no accepted quote. */
+    async #checkRequestQuotable(requestID)
+    {
+        const Q = FinancialService.QUOTE_SRV_TC; const QT = FinancialService.QUOTE_SRV_TN;
+        const id = sanitizeInteger(requestID, true);
+        if (!id) return { ok: false, status: 400, errors: [ 'Request ID is required.' ] };
+        const rows = await this.runQuery(`
+            SELECT r.requestID, r.status,
+                   EXISTS (SELECT 1 FROM ${QT} q WHERE q.${Q.requestID} = r.requestID AND q.${Q.status} = 'accepted') AS hasAccepted
+            FROM FlooringRequest r WHERE r.requestID = ? LIMIT 1`, [id]);
+        const row = rows?.[0];
+        if (!row) return { ok: false, status: 404, errors: [ 'Flooring request not found.' ] };
+        if (!['submitted', 'negotiating'].includes(row.status) || Number(row.hasAccepted))
+        { return { ok: false, status: 409, errors: [ `This request is ${row.status}${Number(row.hasAccepted) ? ' with an accepted quote' : ''}, so it can't get a new quote.` ] }; }
+        return { ok: true, requestID: id };
+    }
+
+    /** Anna sends a quote with its line items. Any open quote on the request is superseded by it, and a submitted
+     * request moves to negotiating. revisesQuoteID only checks that the quote being revised is still open.
+     * @returns {Promise<{ok: true, quoteID: number} | {ok: false, status: number, errors: string[]}>} */
+    async createQuote(requestID, details = {}, rawItems = [], { revisesQuoteID = null } = {})
+    {
+        const Q = FinancialService.QUOTE_SRV_TC; const QT = FinancialService.QUOTE_SRV_TN;
+        const I = FinancialService.QUOTE_ITEM_SRV_TC; const IT = FinancialService.QUOTE_ITEM_SRV_TN;
+        const OPEN = FinancialService.OPEN_QUOTE_STATUSES;
+
+        const request = await this.#checkRequestQuotable(requestID);
+        if (!request.ok) return request;
+
+        if (revisesQuoteID !== null && revisesQuoteID !== undefined && revisesQuoteID !== '')
+        {
+            const old = await this.getQuoteContext(revisesQuoteID);
+            if (!old || Number(old[Q.requestID]) !== request.requestID) return { ok: false, status: 404, errors: [ 'The quote being revised was not found on this request.' ] };
+            if (!OPEN.includes(old[Q.status])) return { ok: false, status: 409, errors: [ `Quote #${old[Q.quoteID]} is ${old[Q.status]}, so it can't be revised.` ] };
+        }
+
+        const detailsResult = this.#prepareQuoteDetails(details);
+        const itemsResult = await this.#prepareQuoteItems(rawItems);
+        const errors = [ ...(detailsResult.errors ?? []), ...(itemsResult.errors ?? []) ];
+        if (errors.length) return { ok: false, status: 400, errors };
+
+        const d = detailsResult.values;
+        const quoteID = await this.#inTransaction(async () => {
+            await this.runQuery(`UPDATE ${QT} SET ${Q.status} = 'superseded' WHERE ${Q.requestID} = ? AND ${Q.status} IN (${OPEN.map(() => '?').join(', ')})`, [request.requestID, ...OPEN]);
+
+            const inserted = await this.runQuery(
+                `INSERT INTO ${QT} (${Q.requestID}, ${Q.proposedStartDate}, ${Q.proposedEndDate}, ${Q.note}, ${Q.status}) VALUES (?, ?, ?, ?, 'pending')`,
+                [request.requestID, d[Q.proposedStartDate], d[Q.proposedEndDate], d[Q.note]]);
+            const newID = inserted.insertId;
+
+            const cols = [I.quoteID, I.lineNumber, I.itemType, I.description, I.baseQuantity, I.wastePct, I.unitPrice, I.productID];
+            await this.runQuery(
+                `INSERT INTO ${IT} (${cols.join(', ')}) VALUES ${itemsResult.items.map(() => `(${cols.map(() => '?').join(', ')})`).join(', ')}`,
+                itemsResult.items.flatMap((item) => [newID, ...cols.slice(1).map((col) => item[col])]));
+
+            await this.runQuery(`UPDATE FlooringRequest SET status = 'negotiating' WHERE requestID = ? AND status = 'submitted'`, [request.requestID]);
+            return newID;
+        });
+
+        return { ok: true, quoteID };
+    }
+
+    /** Anna changes an open quote's proposed dates or note (send only what changed). Line items change through a revision. */
+    async updateQuoteDetails(quoteID, changes = {})
+    {
+        const Q = FinancialService.QUOTE_SRV_TC; const QT = FinancialService.QUOTE_SRV_TN;
+        const quote = await this.getQuoteContext(quoteID);
+        if (!quote) return { ok: false, status: 404, errors: [ 'Quote not found.' ] };
+        if (!FinancialService.OPEN_QUOTE_STATUSES.includes(quote[Q.status])) return { ok: false, status: 409, errors: [ `This quote is ${quote[Q.status]}, so it can no longer change.` ] };
+
+        const result = this.#prepareQuoteDetails(changes, { partial: true, current: quote });
+        if (result.errors) return { ok: false, status: 400, errors: result.errors };
+        const columns = Object.keys(result.values);
+        if (!columns.length) return { ok: false, status: 400, errors: [ 'Nothing to update.' ] };
+
+        await this.runQuery(`UPDATE ${QT} SET ${columns.map((c) => `${c} = ?`).join(', ')} WHERE ${Q.quoteID} = ?`, [...columns.map((c) => result.values[c]), quote[Q.quoteID]]);
+        return { ok: true, quoteID: quote[Q.quoteID] };
+    }
+
+    /** Anna withdraws an open quote (status cancelled). The request stays open for a new quote. */
+    async withdrawQuote(quoteID)
+    {
+        const Q = FinancialService.QUOTE_SRV_TC; const QT = FinancialService.QUOTE_SRV_TN;
+        const quote = await this.getQuoteContext(quoteID);
+        if (!quote) return { ok: false, status: 404, errors: [ 'Quote not found.' ] };
+        if (!FinancialService.OPEN_QUOTE_STATUSES.includes(quote[Q.status])) return { ok: false, status: 409, errors: [ `This quote is ${quote[Q.status]}, so it can't be withdrawn.` ] };
+
+        await this.runQuery(`UPDATE ${QT} SET ${Q.status} = 'cancelled' WHERE ${Q.quoteID} = ?`, [quote[Q.quoteID]]);
+        return { ok: true, quoteID: quote[Q.quoteID] };
+    }
+
+    /** The owning client accepts or rejects an open quote. Accepting, in one transaction: the quote becomes accepted,
+     * any other open quote is superseded, the installation order is created (scheduled), and the request becomes accepted.
+     * @param {'accept'|'reject'} decision */
+    async respondToQuote(quoteID, clientID, decision)
+    {
+        const Q = FinancialService.QUOTE_SRV_TC; const QT = FinancialService.QUOTE_SRV_TN;
+        const O = FinancialService.INSTALLATION_ORDER_SRV_TC; const OT = FinancialService.INSTALLATION_ORDER_SRV_TN;
+        const OPEN = FinancialService.OPEN_QUOTE_STATUSES;
+
+        if (decision !== 'accept' && decision !== 'reject') return { ok: false, status: 400, errors: [ 'Choose accept or reject.' ] };
+        const quote = await this.getQuoteContext(quoteID);
+        if (!quote || Number(quote.requestClientID) !== sanitizeInteger(clientID, true)) return { ok: false, status: 404, errors: [ 'Quote not found.' ] };
+        if (!OPEN.includes(quote[Q.status])) return { ok: false, status: 409, errors: [ `This quote is ${quote[Q.status]}, so it can no longer be ${decision}ed.` ] };
+        if (!['submitted', 'negotiating'].includes(quote.requestStatus) || quote.requestHasAcceptedQuote)
+        { return { ok: false, status: 409, errors: [ `This request is ${quote.requestStatus}, so its quotes can no longer be answered.` ] }; }
+
+        if (decision === 'reject')
+        {
+            await this.runQuery(`UPDATE ${QT} SET ${Q.status} = 'rejected' WHERE ${Q.quoteID} = ?`, [quote[Q.quoteID]]);
+            return { ok: true, quoteID: quote[Q.quoteID], status: 'rejected' };
+        }
+
+        const orderID = await this.#inTransaction(async () => {
+            await this.runQuery(`UPDATE ${QT} SET ${Q.status} = 'accepted', ${Q.acceptedAt} = NOW() WHERE ${Q.quoteID} = ?`, [quote[Q.quoteID]]);
+            await this.runQuery(`UPDATE ${QT} SET ${Q.status} = 'superseded' WHERE ${Q.requestID} = ? AND ${Q.quoteID} <> ? AND ${Q.status} IN (${OPEN.map(() => '?').join(', ')})`,
+                [quote[Q.requestID], quote[Q.quoteID], ...OPEN]);
+            const order = await this.runQuery(`INSERT INTO ${OT} (${O.quoteID}, ${O.status}) VALUES (?, 'scheduled')`, [quote[Q.quoteID]]);
+            await this.runQuery(`UPDATE FlooringRequest SET status = 'accepted' WHERE requestID = ?`, [quote[Q.requestID]]);
+            return order.insertId;
+        });
+        return { ok: true, quoteID: quote[Q.quoteID], status: 'accepted', orderID };
+    }
+
+    /** Adds a negotiation message to an open quote. sender is 'client' or 'contractor' (from the session, never the form).
+     * A client's message on a pending quote marks it countered, so Anna sees it needs an answer.
+     * Bills get the same messages in Part C. */
+    async addQuoteMessage(quoteID, sender, clientID, messageText)
+    {
+        const Q = FinancialService.QUOTE_SRV_TC; const QT = FinancialService.QUOTE_SRV_TN;
+        const N = FinancialService.NEGOTIATION_SRV_TC; const NT = FinancialService.NEGOTIATION_SRV_TN;
+
+        const quote = await this.getQuoteContext(quoteID);
+        if (!quote || (sender === 'client' && Number(quote.requestClientID) !== sanitizeInteger(clientID, true)))
+        { return { ok: false, status: 404, errors: [ 'Quote not found.' ] }; }
+        if (!FinancialService.OPEN_QUOTE_STATUSES.includes(quote[Q.status])) return { ok: false, status: 409, errors: [ `This quote is ${quote[Q.status]}, so its negotiation is closed.` ] };
+
+        const text = typeof messageText === 'string' ? messageText.trim() : '';
+        if (!text) return { ok: false, status: 400, errors: [ 'Type a message first.' ] };
+        if (text.length > FinancialService.MAX_MESSAGE_LENGTH) return { ok: false, status: 400, errors: [ `Messages can be at most ${FinancialService.MAX_MESSAGE_LENGTH} characters.` ] };
+
+        const inserted = await this.runQuery(`INSERT INTO ${NT} (${N.quoteID}, ${N.sender}, ${N.messageText}) VALUES (?, ?, ?)`, [quote[Q.quoteID], sender, text]);
+        if (sender === 'client' && quote[Q.status] === 'pending')
+        { await this.runQuery(`UPDATE ${QT} SET ${Q.status} = 'countered' WHERE ${Q.quoteID} = ? AND ${Q.status} = 'pending'`, [quote[Q.quoteID]]); }
+
+        return { ok: true, negotiationID: inserted.insertId };
+    }
+
+    /** Products for the quote editor's dropdown: every product with its price and pricing unit. */
+    async getQuoteProductOptions()
+    { return this.runQuery(`SELECT productID, productName, manufacturer, categoryName, unitPrice, pricingUnit FROM FlooringProduct ORDER BY categoryName, productName`); }
+
+    // #endregion QUOTE WORKFLOW
 }

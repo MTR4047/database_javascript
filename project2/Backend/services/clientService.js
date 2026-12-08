@@ -490,7 +490,8 @@ export default class ClientService
 
     // #region OPERATIONAL FUNCTIONS
 
-    async updateAddress(data = {}, addressID, clientID, { requestID = null } = {}) 
+    // requestOnly: change only this request's service address, even if it is also the client's primary address (copy-on-write)
+    async updateAddress(data = {}, addressID, clientID, { requestID = null, requestOnly = false } = {}) 
     {
         const ADDRESS_TN = ClientService.ADDRESS_SRV_TN;                    const ADDRESS_TC = ClientService.ADDRESS_SRV_TC;
         const CLIENT_TN = ClientService.CLIENT_SRV_TN;                      const CLIENT_TC = ClientService.CLIENT_SRV_TC;
@@ -502,7 +503,7 @@ export default class ClientService
 
         if (!cleanClientID) return false;
 
-        const updatingPrimary = cleanAddressID ? await this.isAddressPrimary(cleanClientID, cleanAddressID): false;
+        const updatingPrimary = cleanAddressID && !(requestOnly && cleanRequestID) ? await this.isAddressPrimary(cleanClientID, cleanAddressID): false;
         if (!updatingPrimary && !cleanRequestID) return false;
 
         let inTransaction = false;
@@ -569,7 +570,7 @@ export default class ClientService
                 const existingID = await this.checkAddressIDByContents(nextValues[ADDRESS_TC.street], nextValues[ADDRESS_TC.city], nextValues[ADDRESS_TC.state], nextValues[ADDRESS_TC.postalCode]);
 
                 // If there is, the target address ID is the pre-existing ID
-                if (existingID !== null) 
+                if (existingID != null) // checkAddressIDByContents returns undefined when there is no match
                 { 
                     targetAddressID = existingID; 
                 } 
@@ -681,6 +682,19 @@ export default class ClientService
 
         const inserted = await this.insertNewAddress(cleanStreet, cleanCity, cleanState, cleanPostalCode);
         return inserted ? inserted[ADDRESS_TC.addressID] : false;
+    }
+
+    /** The addressID of an address typed into a form (cleaned the same way as when saving), or null if it isn't saved yet. Never inserts. */
+    async lookupAddressID(street, city, state, postalCode)
+    {
+        const ADDRESS_TC = ClientService.ADDRESS_SRV_TC;
+        const cleanStreet = getTransformFn(this.#transformersAddressMap, ADDRESS_TC.street)?.(street);
+        const cleanCity = getTransformFn(this.#transformersAddressMap, ADDRESS_TC.city)?.(city);
+        const cleanState = getTransformFn(this.#transformersAddressMap, ADDRESS_TC.state)?.(state);
+        const cleanPostalCode = getTransformFn(this.#transformersAddressMap, ADDRESS_TC.postalCode)?.(postalCode);
+        if (!cleanStreet || !cleanCity || !cleanState || !cleanPostalCode) { return null; }
+
+        return (await this.checkAddressIDByContents(cleanStreet, cleanCity, cleanState, cleanPostalCode)) ?? null;
     }
 
     async checkAddressIDByContents(street, city, state, postalCode)

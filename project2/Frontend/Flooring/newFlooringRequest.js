@@ -100,6 +100,28 @@ async function checkExistingRequestForAddress(address) {
     }
 }
 
+/** On load: a client with too many open requests or an outstanding bill can't start a new one.
+ * Returns true when the form may be used. If the check itself fails, the server still enforces the open-request limit on submit. */
+async function checkEligibility() {
+    const token = sessionStorage.getItem(SSID_USER_TOKEN);
+    try {
+        const res = await fetch(`${API_BASE}/search/NewRequestEligibility`, {
+            headers: { [SSID_USER_TOKEN]: token, "html-origin": "newFlooringRequest.html" }
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || data.success === false) return true;
+
+        if (data.data && data.data.canCreate === false) {
+            const reasons = Array.isArray(data.data.reasons) ? data.data.reasons.join(" ") : "";
+            showEligibilityBlock(`${reasons} You can review your current requests from your dashboard.`.trim());
+            return false;
+        }
+        return true;
+    } catch (_) {
+        return true;
+    }
+}
+
 async function handleSubmit(event) {
     event.preventDefault();
     setFormMessage("");
@@ -166,6 +188,9 @@ window.addEventListener("DOMContentLoaded", async () => {
         showEligibilityBlock("Only signed-in clients can submit new flooring project requests.");
         return;
     }
+
+    const eligible = await checkEligibility();
+    if (!eligible) return;
 
     document.getElementById("new-flooring-request-form")?.addEventListener("submit", handleSubmit);
 });
