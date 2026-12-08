@@ -203,7 +203,8 @@ app.post('/insert/Clients', (request, response) => {
 
 // #region CLIENT DASHBOARD
 
-function resolveTargetClientID(request, rawBodyClientID = null) {
+function resolveTargetClientID(request, rawBodyClientID = null) 
+{
     const isContractor = request.role === ROLES.CONTRACTOR;
     const sessionClientID = request.userNumericalID ?? null;
     const hasExplicitBodyID = rawBodyClientID !== null && rawBodyClientID !== undefined && String(rawBodyClientID).trim() !== "";
@@ -399,7 +400,7 @@ app.post("/client/updateDetails", authenticateToken, async (request, response) =
                 [ADDRESS_TC.postalCode]: updates[ADDRESS_TC.postalCode]
             };
 
-            await db.updateAddress(allowedAddr, updates[ADDRESS_TC.addressID], targetClientID, { updatingPrimary: true, requestID: null } );
+            await db.updateAddress(allowedAddr, updates[ADDRESS_TC.addressID], targetClientID, { requestID: null } );
             return response.status(200).json({ success: true, message: "Primary address updated." });
         }
 
@@ -458,67 +459,6 @@ app.post("/client/verifyPassword", authenticateToken, async (request, response) 
     }
 });
 
-/* Here, on the app.js, we have to pass something like 
-fetch('http://localhost:5050/update/Clients', {
-    method: 'PATCH',
-    headers: {
-        'Content-Type': 'application/json',
-        'user-session-token': sessionToken,
-        'user-id-name': email // email is editable! So we must pass this as a header
-    },
-    body: JSON.stringify({
-        email: 'johndoe',   // Checked against request.email, only sent if it's to be edited
-        firstname: 'Jane',     // Extracted into updateData
-        lastname: 'Smith'      // Extracted into updateData
-    })
-})
-.then(res => res.json())
-.then(data => console.log(data));
-*/
-/*
-app.patch('/update/Clients', authenticateToken, (request, response) => {
-    console.log("app: Clients update is called");
-
-    const serverSessionUserID = request[userID_alias];
-    const headerUserID = request.headers[SSID_USER_ID]?.trim().toLowerCase();
-
-    if (typeof serverSessionUserID !== 'string' || serverSessionUserID.trim() === '' || !headerUserID || headerUserID !== serverSessionUserID.trim().toLowerCase()) 
-    { return response.status(403).json({ success: false, error: 'User must be authenticated and provide their current user ID in the header.' }); }
-
-    const updateData = { ...(request.body ?? {}) };
-    if (Object.keys(updateData).length === 0) 
-    { return response.status(400).json({ success: false, error: 'No update fields provided.' }); }
-
-    const db = dbService.getInstance().getClientSRV();
-    const result = db.updateDetailsByUserID(updateData, serverSessionUserID, false);
-
-    result.then((updatedRows) => {
-        if (!updatedRows) 
-        { return response.status(400).json({ success: false, error: 'Profile could not be updated. Check the values and try again.' }); }
-
-        const normalizedCurrentEmail = serverSessionUserID.trim().toLowerCase();
-        const requestedNewEmail = typeof updateData[userID_alias] === 'string' ? updateData[userID_alias].trim().toLowerCase(): '';
-        const emailChanged = Boolean(requestedNewEmail && requestedNewEmail !== normalizedCurrentEmail);
-        const finalEmail = emailChanged ? requestedNewEmail : serverSessionUserID;
-
-        if (emailChanged) 
-        {
-            const token = request.headers[SSID_USER_TOKEN];
-            if (token && activeUserSessions?.has(token)) 
-            {
-                const session = activeUserSessions.get(token);
-                session[userID_alias] = finalEmail;
-            }
-        }
-
-        return response.json({ success: true, [userID_alias]: finalEmail, userIDChanged: emailChanged });
-    })
-    .catch((err) => {
-        console.error('PATCH /update/Clients error:', err);
-        return response.status(500).json({ success: false, error: 'Server error during profile update.' });
-    });
-});
-*/
 
 // #endregion
 
@@ -991,6 +931,64 @@ app.patch('/update/RoomArea/product', authenticateToken, async (request, respons
 // #endregion FLOORING PRODUCTS
 
 // #region FLOORING REQUESTS (FlooringProjectDetails.html)
+
+/* Example Use on the FRONTEND
+fetch('http://localhost:5050/flooringRequest/client/editAddress', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'user-session-token': token },
+    body: JSON.stringify({
+        requestID: ,
+        street: ,
+        city: ,
+        state: ,
+        postalCode: 
+    })
+});
+*/
+app.post('/flooringRequest/client/editAddress', authenticateToken, async (request, response) => {
+    const sessionClientID = request.userNumericalID;
+    const requestID = request.body?.[FLOORING_REQUEST_TC.requestID] ?? request.body?.requestID ?? null;
+    // const isContractor = request.role === ROLES.CONTRACTOR;
+    const isClient = request.role === ROLES.CLIENT;
+
+    if (!isClient) 
+    { return response.status(400).json({ success: false, valid: false, message: "Only the client can edit address details." }); }
+
+    if (requestID === null || requestID === undefined || String(requestID).trim() === '') 
+    { return response.status(400).json({ success: false, message: 'Request ID is required.' }); }
+
+    try
+    {
+        const baseDB = dbService.getInstance();
+        const reqDB = baseDB.getProjectRequestSRV();
+        const clientDB = baseDB.getClientSRV();
+
+        const hasAccess = await reqDB.canClientAccessRequest(requestID, sessionClientID);
+        if (!hasAccess) { return response.status(403).json({ success: false, message: 'Access denied for this flooring request.' }); }
+
+        // We can omit sending in the clientID here, because providing it checks if the client has access again
+        const flooringReq = await reqDB.getFlooringRequest(requestID);
+        if (!flooringReq) { return response.status(404).json({ success: false, message: 'Flooring request not found.' }); }
+
+        const addrID = flooringReq[0]?.[FLOORING_REQUEST_TC.serviceAddressID];
+
+        const allowedAddr = {
+            [ADDRESS_TC.street]: body[ADDRESS_TC.street],
+            [ADDRESS_TC.city]: body[ADDRESS_TC.city],
+            [ADDRESS_TC.state]: body[ADDRESS_TC.state],
+            [ADDRESS_TC.postalCode]: body[ADDRESS_TC.postalCode]
+        };
+
+        const addrUpdateRes = await clientDB.updateAddress(allowedAddr, addrID, targetClientID, { requestID: requestID } );
+        const addr = await clientDB.getAddressById(addrUpdateRes.addressID);
+        return response.status(200).json({ success: true, data: addr, message: "Address updated." });
+    }
+    catch
+    {
+        console.error("Error in POST /flooringRequest/client/editAddress:", err);
+        return response.status(500).json({ success: false, message: "Failed to update client's address details." });
+    }
+});
 
 /* EXAMPLE USE on the FRONTEND: a client creates a request with its rooms. Send addressID for one of the client's
    addresses, OR address for a new one. Each room needs desiredProductID OR desiredCategoryName (exactly one).

@@ -490,17 +490,19 @@ export default class ClientService
 
     // #region OPERATIONAL FUNCTIONS
 
-    async updateAddress(data = {}, addressID, clientID, { updatingPrimary = true, requestID = null } = {}) 
+    async updateAddress(data = {}, addressID, clientID, { requestID = null } = {}) 
     {
-        const ADDRESS_TN = ClientService.ADDRESS_SRV_TN; const ADDRESS_TC = ClientService.ADDRESS_SRV_TC;
-        const CLIENT_TN = ClientService.CLIENT_SRV_TN; const CLIENT_TC = ClientService.CLIENT_SRV_TC;
-        const REQUEST_TN = ProjectRequestService.FLOORING_REQUEST_SRV_TN; const REQUEST_TC = ProjectRequestService.FLOORING_REQUEST_SRV_TC;
+        const ADDRESS_TN = ClientService.ADDRESS_SRV_TN;                    const ADDRESS_TC = ClientService.ADDRESS_SRV_TC;
+        const CLIENT_TN = ClientService.CLIENT_SRV_TN;                      const CLIENT_TC = ClientService.CLIENT_SRV_TC;
+        const REQUEST_TN = ProjectRequestService.FLOORING_REQUEST_SRV_TN;   const REQUEST_TC = ProjectRequestService.FLOORING_REQUEST_SRV_TC;
 
         const cleanClientID = sanitizeInteger(clientID, true);
-        const cleanRequestID = requestID != null ? sanitizeInteger(requestID, true): null;
-        let cleanAddressID = addressID != null ? sanitizeInteger(addressID, true): null;
+        const cleanRequestID = requestID != null ? sanitizeInteger(requestID, true) : null;
+        let cleanAddressID = addressID != null ? sanitizeInteger(addressID, true) : null;
 
         if (!cleanClientID) return false;
+
+        const updatingPrimary = cleanAddressID ? await this.isAddressPrimary(cleanClientID, cleanAddressID): false;
         if (!updatingPrimary && !cleanRequestID) return false;
 
         let inTransaction = false;
@@ -545,7 +547,7 @@ export default class ClientService
 
             if (!appliedAny) return false;
 
-            const shared = await this.#isAddressSharedOrReferenced(cleanAddressID, cleanClientID);
+            const shared = await this.#isAddressSharedOrReferenced(cleanAddressID, cleanClientID, { updatingPrimary: updatingPrimary, excludeRequestID: cleanRequestID });
 
             await this.runQuery('BEGIN;');
             inTransaction = true;
@@ -706,29 +708,51 @@ export default class ClientService
             if (!hasAccess) return null;
         }
 
-        const sql = `SELECT a.${ADDRESS_TC.addressID}, a.${ADDRESS_TC.street}, a.${ADDRESS_TC.city}, a.${ADDRESS_TC.state}, a.${ADDRESS_TC.postalCode}
-        FROM ${ADDRESS_TN} a WHERE a.${ADDRESS_TC.addressID} = ? LIMIT 1;`;
-
+        const sql = `SELECT a.${ADDRESS_TC.addressID}, a.${ADDRESS_TC.street}, a.${ADDRESS_TC.city}, a.${ADDRESS_TC.state}, a.${ADDRESS_TC.postalCode} FROM ${ADDRESS_TN} a WHERE a.${ADDRESS_TC.addressID} = ? LIMIT 1;`;
         const rows = await this.runQuery(sql, [cleanAddressID]);
-        return rows[0] || null;
+        const row = Array.isArray(rows) ? rows[0] : null;
+        if (!row) return null;
+
+        return {
+            [ADDRESS_TC.addressID]: row[ADDRESS_TC.addressID],
+            [ADDRESS_TC.street]: row[ADDRESS_TC.street],
+            [ADDRESS_TC.city]: row[ADDRESS_TC.city],
+            [ADDRESS_TC.state]: row[ADDRESS_TC.state],
+            [ADDRESS_TC.postalCode]: row[ADDRESS_TC.postalCode]
+        };
     }
 
-    async #isAddressSharedOrReferenced(addressID, clientID) 
+    async #isAddressSharedOrReferenced(addressID, clientID, { updatingPrimary = true, excludeRequestID = null } = {}) 
     {
-        const CLIENT_TN = ClientService.CLIENT_SRV_TN; const CLIENT_TC = ClientService.CLIENT_SRV_TC;
-        const REQUEST_TN = ProjectRequestService.FLOORING_REQUEST_SRV_TN; const REQUEST_TC = ProjectRequestService.FLOORING_REQUEST_SRV_TC;
+        const CLIENT_TN = ClientService.CLIENT_SRV_TN;                      const CLIENT_TC = ClientService.CLIENT_SRV_TC;
+        const REQUEST_TN = ProjectRequestService.FLOORING_REQUEST_SRV_TN;   const REQUEST_TC = ProjectRequestService.FLOORING_REQUEST_SRV_TC;
 
-        // 1. Any OTHER client using this addressID?
-        const otherClientRows = await this.runQuery(`SELECT COUNT(*) AS cnt FROM ${CLIENT_TN} WHERE ${CLIENT_TC.addressID} = ? AND ${CLIENT_TC.clientID} <> ?;`, 
-            [addressID, clientID]
-        );
-        if (Number(otherClientRows?.[0]?.cnt ?? 0) > 0) { return true; }
+        // 1. Any OTHER client using this addressID as their primary address?
+        const otherClientRows = await this.runQuery(`SELECT 1 FROM ${CLIENT_TN} WHERE ${CLIENT_TC.addressID} = ? AND ${CLIENT_TC.clientID} <> ? LIMIT 1;`, [addressID, clientID]);
+        if (Array.isArray(otherClientRows) && otherClientRows.length > 0) { return true; }
 
-        // 2. Any FlooringRequest referencing this addressID (for another client or historical order)?
-        const otherClientReqRows = await this.runQuery(`SELECT COUNT(*) AS cnt FROM ${REQUEST_TN} WHERE ${REQUEST_TC.serviceAddressID} = ? AND ${REQUEST_TC.clientID} <> ?;`, 
-            [addressID, clientID]
-        );
-        return Number(otherClientReqRows?.[0]?.cnt ?? 0) > 0;
+        // 2. Any OTHER client's request referencing this addressID?
+        const otherReqRows = await this.runQuery( `SELECT 1 FROM ${REQUEST_TN} WHERE ${REQUEST_TC.serviceAddressID} = ? AND ${REQUEST_TC.clientID} <> ? LIMIT 1;`, [addressID, clientID]);
+        if (Array.isArray(otherReqRows) && otherReqRows.length > 0) { return true; }
+
+        // 3. When updating a single request's address, also copy-on-write if this same client uses this address as their primary address or on another request
+        if (!updatingPrimary) 
+        {
+            const sameClientPrimaryRows = await this.runQuery(`SELECT 1 FROM ${CLIENT_TN} WHERE ${CLIENT_TC.addressID} = ? AND ${CLIENT_TC.clientID} = ? LIMIT 1;`, [addressID, clientID]);
+            if (Array.isArray(sameClientPrimaryRows) && sameClientPrimaryRows.length > 0) { return true; }
+
+            const otherOwnReqSql = excludeRequestID
+                ? `SELECT 1 FROM ${REQUEST_TN} WHERE ${REQUEST_TC.serviceAddressID} = ? AND ${REQUEST_TC.clientID} = ? AND ${REQUEST_TC.requestID} <> ? LIMIT 1;`
+                : `SELECT 1 FROM ${REQUEST_TN} WHERE ${REQUEST_TC.serviceAddressID} = ? AND ${REQUEST_TC.clientID} = ? LIMIT 1;`;
+            const otherOwnReqParams = excludeRequestID
+                ? [addressID, clientID, excludeRequestID]
+                : [addressID, clientID];
+
+            const otherOwnReqRows = await this.runQuery(otherOwnReqSql, otherOwnReqParams);
+            if (Array.isArray(otherOwnReqRows) && otherOwnReqRows.length > 0) { return true; }
+        }
+
+        return false;
     }
     async canClientAccessAddress(addressID, clientID) 
     {
@@ -747,6 +771,20 @@ export default class ClientService
 
         const rows = await this.runQuery(sql, [cleanAddressID, cleanClientID, cleanAddressID]);
         return rows.length > 0;
+    }
+    async isAddressPrimary(clientID, addressID) {
+        const CLIENT_TC = ClientService.CLIENT_SRV_TC;
+        const CLIENT_TN = ClientService.CLIENT_SRV_TN;
+
+        const cleanAddressID = sanitizeInteger(addressID, true);
+        const cleanClientID = sanitizeInteger(clientID, true);
+        if (!cleanAddressID || !cleanClientID) return false;
+
+        const sql = `SELECT 1 FROM ${CLIENT_TN} WHERE ${CLIENT_TC.clientID} = ? AND ${CLIENT_TC.addressID} = ? LIMIT 1`;
+        const result = await this.runQuery(sql, [cleanClientID, cleanAddressID]);
+        const rows = Array.isArray(result) ? result: result?.rows;
+
+        return Array.isArray(rows) && rows.length > 0;
     }
 
     // #endregion OPERATIONAL FUNCTIONS
