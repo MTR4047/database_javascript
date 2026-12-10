@@ -10,6 +10,9 @@
 //   PATCH /update/Quote/withdraw            Anna withdraws an open quote
 //   PATCH /update/Quote/respond             the client accepts or rejects an open quote
 //   POST  /insert/Negotiation               a message on an open quote (client or Anna)
+//   PATCH /update/InstallationOrder         Anna records the job: dates, notes, status (Part C)
+//   GET   /search/OrderMaterialUsage/:id    the quote's material products and what was used
+//   POST  /update/OrderMaterialUsage        Anna records the material used per product
 //
 // It starts by itself when the page URL has ?requestID= or ?flooringProjectID=. When a quote is sent or accepted it fires
 // the window event 'flooring-request-changed' so the overview, rooms and photos reload (they lock once a quote is accepted),
@@ -37,7 +40,9 @@ const state = {
     bundles: [],            // { quote, items, installationOrder, negotiations } for this batch, newest first
     index: 0,
     editor: null,           // { mode: 'new' | 'revise', basedOn: quote|null, rows: [...] } while Anna edits
-    messagePage: null       // page of the current quote's messages; null = last page
+    messagePage: null,      // page of the current quote's messages; null = last page
+    materials: new Map(),   // orderID -> { planned, usage } (material used on the job)
+    materialDrafts: new Map() // orderID -> rows Anna is typing (kept across re-renders)
 };
 
 const $ = (selector) => document.querySelector(selector);
@@ -385,6 +390,8 @@ function renderActions()
     { panel.append(el('p', { className: 'quote-empty', text: 'This request is closed, so this quote can no longer be answered.' })); }
 }
 
+const ORDER_FINAL = ['completed', 'canceled'];
+
 function renderOrder()
 {
     const order = current()?.installationOrder ?? null;
@@ -401,10 +408,152 @@ function renderOrder()
     if (done) done.value = toDateInput(order?.[IO.completionDate]);
     if (status) status.value = order?.[IO.status] ?? 'none';
     if (notes) notes.value = order?.[IO.completionNotes] ?? '';
-    // Recording the job (dates, status, notes, material used) comes with Part C
-    for (const node of [start, done, status, notes]) if (node) node.disabled = true;
 
-    showMessage('#order-message', order ? '' : current()?.quote ? 'No installation order yet. One is created when the client accepts a quote.' : '');
+    // Anna records the job while the order is open; the client always sees it read-only
+    const editable = Boolean(order) && isContractor() && !ORDER_FINAL.includes(order[IO.status]);
+    for (const node of [start, done, status, notes]) if (node) node.disabled = !editable;
+    if (status) for (const option of status.options) option.disabled = option.value === 'none';
+
+    const actions = $('#installation-order-actions');
+    if (actions)
+    {
+        actions.replaceChildren();
+        if (editable)
+        {
+            actions.append(el('div', { className: 'quote-button-row' },
+                el('button', { type: 'button', className: 'btn-primary', id: 'save-order-btn', text: 'Save Order', onclick: saveOrder })));
+        }
+    }
+
+    let message = '';
+    if (!order) message = current()?.quote ? 'No installation order yet. One is created when the client accepts a quote.' : '';
+    else if (order[IO.status] === 'completed') message = `Job completed${order[IO.completionDate] ? ` on ${toDateInput(order[IO.completionDate])}` : ''}. ${isContractor() ? 'Send the bill from the Bills tab.' : 'Your bill will appear in the Bills tab.'}`;
+    else if (order[IO.status] === 'canceled') message = 'This installation order was canceled.';
+    else if (editable) message = 'To finish the job: enter the installation date, record the material used, then set the completion date and status Completed, and Save Order.';
+    showMessage('#order-message', message);
+
+    renderMaterialUsage(order, editable);
+}
+
+/** The material used on the job, per product of the accepted quote. Query 7 compares "Used" with "Quoted (with waste)". */
+function renderMaterialUsage(order, editable)
+{
+    const box = $('#order-material-usage');
+    if (!box) return;
+    if (!order) { box.replaceChildren(); return; }
+
+    const orderID = Number(order[IO.orderID]);
+    const data = state.materials.get(orderID);
+    if (!data)
+    {
+        box.replaceChildren(el('p', { className: 'quote-empty', text: 'Loading the material used…' }));
+        loadMaterialUsage(orderID);
+        return;
+    }
+
+    // One row per product: the quote's material products first, then anything else recorded
+    const recorded = new Map(data.usage.map((row) => [Number(row.productID), row]));
+    const rows = data.planned.map((plan) => ({ plan, used: recorded.get(Number(plan.productID)) ?? null }));
+    for (const used of data.usage) if (!data.planned.some((plan) => Number(plan.productID) === Number(used.productID))) rows.push({ plan: null, used });
+
+    if (!rows.length) { box.replaceChildren(el('p', { className: 'quote-empty', text: 'The accepted quote has no material lines.' })); return; }
+
+    let draft = state.materialDrafts.get(orderID);
+    if (!draft)
+    {
+        draft = rows.map(({ plan, used }) => ({
+            productID: Number(plan?.productID ?? used.productID),
+            installedSqFt: used ? Number(used.installedSqFt) : (plan ? Number(plan.estimatedBaseQuantity) : ''),
+            actualQuantityUsed: used ? Number(used.actualQuantityUsed) : ''
+        }));
+        state.materialDrafts.set(orderID, draft);
+    }
+
+    const unit = (row) => String((row.plan ?? row.used)?.pricingUnit ?? '').replace('_', ' ');
+    const body = el('tbody', {}, rows.map((row, i) => {
+        const d = draft[i];
+        const estimated = row.plan ? Number(row.plan.estimatedQuantity) : null;
+        const diffCell = el('td', { className: 'num' });
+        const showDiff = () => {
+            const used = Number(d.actualQuantityUsed);
+            diffCell.textContent = estimated && used ? `${used >= estimated ? '+' : ''}${((used - estimated) / estimated * 100).toFixed(1)}%` : '—';
+            diffCell.style.color = estimated && used >= estimated * 1.10 ? 'var(--error-color, #c0392b)' : '';
+        };
+        showDiff();
+        const input = (key, label) => editable
+            ? el('input', { type: 'number', className: 'num', min: '0', step: '0.01', value: d[key], 'aria-label': `${label} for ${(row.plan ?? row.used).productName}`, oninput: (e) => { d[key] = e.target.value; showDiff(); } })
+            : (d[key] === '' ? '—' : Number(d[key]).toLocaleString());
+        return el('tr', {},
+            el('td', { text: (row.plan ?? row.used).productName }),
+            el('td', { className: 'num', text: row.plan ? `${Number(row.plan.estimatedBaseQuantity).toLocaleString()}` : '—' }),
+            el('td', { className: 'num', text: row.plan ? `${Number(row.plan.estimatedQuantity).toLocaleString()} ${unit(row)}` : '—' }),
+            el('td', {}, input('installedSqFt', 'Installed sq ft')),
+            el('td', {}, input('actualQuantityUsed', 'Quantity used')),
+            diffCell);
+    }));
+
+    const head = ['Product', 'Quoted Qty', 'Quoted (with waste)', 'Installed Sq Ft', 'Actually Used', 'vs. Quote'];
+    box.replaceChildren(
+        el('h4', { text: 'Material Used' }),
+        el('table', { className: 'quote-table' },
+            el('thead', {}, el('tr', {}, head.map((h, i) => el('th', { className: i ? 'num' : '', text: h })))), body),
+        editable ? el('div', { className: 'quote-button-row' },
+            el('button', { type: 'button', className: 'btn-secondary', id: 'save-material-usage-btn', text: 'Save Material Used', onclick: () => saveMaterialUsage(orderID) })) : null,
+        el('p', { className: 'status-text', id: 'material-usage-message' }));
+}
+
+async function loadMaterialUsage(orderID)
+{
+    try
+    {
+        const { data } = await api(`/search/OrderMaterialUsage/${orderID}`);
+        state.materials.set(orderID, { planned: data?.planned ?? [], usage: data?.usage ?? [] });
+    }
+    catch (err) { state.materials.set(orderID, { planned: [], usage: [] }); showMessage('#order-message', err.message, true); }
+    if (Number(current()?.installationOrder?.[IO.orderID]) === orderID) renderOrder();
+}
+
+async function saveMaterialUsage(orderID)
+{
+    const draft = state.materialDrafts.get(orderID) ?? [];
+    const usage = draft.filter((row) => row.actualQuantityUsed !== '' && row.actualQuantityUsed !== null)
+        .map((row) => ({ productID: row.productID, installedSqFt: row.installedSqFt, actualQuantityUsed: row.actualQuantityUsed }));
+    try
+    {
+        await api('/update/OrderMaterialUsage', { method: 'POST', body: { orderID, usage } });
+        state.materials.delete(orderID); state.materialDrafts.delete(orderID);
+        await loadMaterialUsage(orderID);
+        showMessage('#material-usage-message', 'Material used saved.');
+    }
+    catch (err) { showMessage('#material-usage-message', err.message, true); }
+}
+
+async function saveOrder()
+{
+    const order = current()?.installationOrder;
+    if (!order) return;
+    const status = $('#io-detail-status')?.value;
+    const changes = {
+        [IO.actualInstallationDate]: $('#io-detail-start-date')?.value ?? '',
+        [IO.completionDate]: $('#io-detail-completion-date')?.value ?? '',
+        [IO.completionNotes]: $('#io-detail-completion-note')?.value ?? ''
+    };
+    if (status && status !== 'none') changes[IO.status] = status;
+
+    const finishing = changes[IO.status] === 'completed' || changes[IO.status] === 'canceled';
+    if (finishing && !window.confirm(changes[IO.status] === 'completed'
+        ? 'Mark the job completed? The order, its material used and the request become final, and you can then send the bill.'
+        : 'Cancel this installation order? The request will be cancelled too.')) return;
+
+    try
+    {
+        await api('/update/InstallationOrder', { method: 'PATCH', body: { orderID: order[IO.orderID], changes } });
+        state.materials.delete(Number(order[IO.orderID])); state.materialDrafts.delete(Number(order[IO.orderID]));
+        await reload(current()?.quote?.[Q.quoteID] ?? null);
+        showMessage('#order-message', finishing ? `Order ${changes[IO.status]}.` : 'Order saved.');
+        if (finishing) announceRequestChanged();
+    }
+    catch (err) { showMessage('#order-message', err.message, true); }
 }
 
 function renderNegotiation()
@@ -769,7 +918,7 @@ function setUpEvents()
     // Every refresh button in the quotes section reloads the quotes (keeping the selected one)
     for (const id of ['#quote-refresh-btn', '#quote-overview-refresh-btn', '#quote-items-refresh-btn', '#installation-order-refresh-btn', '#quote-negotiation-refresh-btn'])
     {
-        $(id)?.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); if (!state.editor) reload(); });
+        $(id)?.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); if (!state.editor) { state.materials.clear(); state.materialDrafts.clear(); reload(); } });
     }
 
     const nav = $('.quote-negotiation-pagination');
@@ -803,6 +952,9 @@ export async function initQuotesSection({ requestID } = {})
     await loadProducts();
     await loadQuotes(1);
 }
+
+// Helpers shared with billsSection.js
+export { api, el, money, label, toDateInput, formatDateTime, showMessage };
 
 /** Reloads the quotes (e.g. after the request changes). */
 export async function refreshQuotesSection() { if (state.started && !state.editor) await reload(); }

@@ -9,7 +9,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import dbService from './db.js';  // Monolithic DBService that hosts compartmentalized services
 import { SESSION_TIMEOUT_MS, UPDATE_THRESHOLD_MS, CHECK_INTERVAL_MS, BUCKET_MS, SessionExpirationBuckets, ROLES, SSID_USER_TOKEN, SSID_USER_ID } from '../Public/sessionMGMT.js';
-import { ADDRESS_TC, CLIENT_TC, fixPage, FLOORING_REQUEST_TC, parseBooleanFlag, userID_alias } from '../Public/constants.js';
+import { ADDRESS_TC, CLIENT_TC, fixBatch, fixPage, FLOORING_REQUEST_TC, parseBooleanFlag, userID_alias } from '../Public/constants.js';
 
 dotenv.config();
 const app = express();
@@ -1390,17 +1390,23 @@ app.patch('/update/Quote/respond', authenticateToken, async (request, response) 
     }
 });
 
-/* EXAMPLE USE on the FRONTEND: the client or Anna sends a negotiation message on an open quote
+/* EXAMPLE USE on the FRONTEND: the client or Anna sends a negotiation message on an open quote or an unpaid/disputed bill
 fetch('http://localhost:5050/insert/Negotiation', { method: 'POST', headers: {...}, body: JSON.stringify({ quoteID: 12, messageText: 'Can it be under $3,000?' }) });
+fetch('http://localhost:5050/insert/Negotiation', { method: 'POST', headers: {...}, body: JSON.stringify({ billID: 7, messageText: 'The trim was not installed.' }) });
 */
 app.post('/insert/Negotiation', authenticateToken, async (request, response) => {
     try
     {
-        const { quoteID, messageText } = request.body ?? {};
-        if (quoteID === undefined || quoteID === null || quoteID === '')
-        { return response.status(400).json({ success: false, error: 'Choose the quote this message is about.' }); }
+        const { quoteID, billID, messageText } = request.body ?? {};
+        const hasQuote = quoteID !== undefined && quoteID !== null && quoteID !== '';
+        const hasBill = billID !== undefined && billID !== null && billID !== '';
+        if (hasQuote === hasBill)
+        { return response.status(400).json({ success: false, error: 'Choose the quote or the bill this message is about.' }); }
         const sender = request.role === ROLES.CONTRACTOR ? 'contractor' : 'client';
-        const result = await dbService.getInstance().getFinancialSRV().addQuoteMessage(quoteID, sender, request.userNumericalID, messageText);
+        const financialSRV = dbService.getInstance().getFinancialSRV();
+        const result = hasQuote
+            ? await financialSRV.addQuoteMessage(quoteID, sender, request.userNumericalID, messageText)
+            : await financialSRV.addBillMessage(billID, sender, request.userNumericalID, messageText);
         return sendServiceResult(response, result, 201, result.ok ? { negotiationID: result.negotiationID } : undefined);
     }
     catch (err)
@@ -1428,6 +1434,109 @@ app.get('/search/QuoteProductOptions', authenticateToken, async (request, respon
 
 // #endregion QUOTE WORKFLOW
 
+// #region ORDER & BILLING WORKFLOW (Part C)
+
+/** Runs a service call that returns { ok, status, errors, ... } and sends the result; logs and sends 500 on a crash. */
+async function runWorkflow(response, label, work, successStatus, pickData)
+{
+    try
+    {
+        const result = await work();
+        return sendServiceResult(response, result, successStatus, result.ok ? pickData(result) : undefined);
+    }
+    catch (err)
+    {
+        console.error(`${label} error:`, err);
+        const message = String(err?.sqlMessage ?? err?.message ?? '');
+        if (/unpaid or disputed bill/i.test(message)) return response.status(409).json({ success: false, error: 'Only an unpaid or disputed bill can be paid.' });
+        return response.status(500).json({ success: false, error: `${label} failed.` });
+    }
+}
+
+/** The owning client or Anna may read an order's material usage. */
+async function canViewOrder(request, order)
+{ return order && (request.role === ROLES.CONTRACTOR || Number(order.requestClientID) === Number(request.userNumericalID)); }
+
+/* EXAMPLE USE on the FRONTEND: the accepted quote's material products (estimated amounts) and the material recorded as used
+fetch('http://localhost:5050/search/OrderMaterialUsage/12', { headers: { 'user-session-token': token } });
+-> { success, data: { planned: [ { productID, productName, pricingUnit, estimatedBaseQuantity, estimatedQuantity, unitPrice } ],
+                      usage:   [ { orderID, productID, productName, pricingUnit, installedSqFt, actualQuantityUsed } ] } }
+*/
+app.get('/search/OrderMaterialUsage/:orderID', authenticateToken, async (request, response) => {
+    try
+    {
+        const result = await dbService.getInstance().getFinancialSRV().getOrderMaterialUsage(request.params.orderID);
+        if (!result || !(await canViewOrder(request, result.order)))
+        { return response.status(404).json({ success: false, error: 'Installation order not found.' }); }
+        return response.json({ success: true, data: { planned: result.planned, usage: result.usage } });
+    }
+    catch (err)
+    {
+        console.error('GET /search/OrderMaterialUsage error:', err);
+        return response.status(500).json({ success: false, error: 'Failed to load the material usage.' });
+    }
+});
+
+/* EXAMPLE USE on the FRONTEND: Anna records the material used (replaces the previous rows; only while the order is open)
+fetch('http://localhost:5050/update/OrderMaterialUsage', { method: 'POST', headers: {...},
+    body: JSON.stringify({ orderID: 12, usage: [ { productID: 6, installedSqFt: 150, actualQuantityUsed: 172.5 } ] }) });
+*/
+app.post('/update/OrderMaterialUsage', authenticateToken, requireContractor, (request, response) =>
+    runWorkflow(response, 'Saving the material used',
+        () => dbService.getInstance().getFinancialSRV().setOrderMaterialUsage(request.body?.orderID, request.body?.usage),
+        200, (r) => ({ orderID: r.orderID })));
+
+/* EXAMPLE USE on the FRONTEND: Anna updates the order (send only what changed). Completing it completes the request.
+fetch('http://localhost:5050/update/InstallationOrder', { method: 'PATCH', headers: {...},
+    body: JSON.stringify({ orderID: 12, changes: { actualInstallationDate: '2026-12-01', completionDate: '2026-12-03',
+                                                   completionNotes: 'Done.', status: 'completed' } }) });
+*/
+app.patch('/update/InstallationOrder', authenticateToken, requireContractor, (request, response) =>
+    runWorkflow(response, 'Updating the order',
+        () => dbService.getInstance().getFinancialSRV().updateOrder(request.body?.orderID, request.body?.changes ?? {}),
+        200, (r) => ({ orderID: r.orderID, status: r.status })));
+
+/* EXAMPLE USE on the FRONTEND: Anna sends the bill for a completed order
+fetch('http://localhost:5050/insert/Bill', { method: 'POST', headers: {...},
+    body: JSON.stringify({ orderID: 12, items: [ { itemType: 'labor', description: 'Installation', quantity: 150, unitPrice: 3 } ] }) });
+-> 201 { success, data: { billID } }
+*/
+app.post('/insert/Bill', authenticateToken, requireContractor, (request, response) =>
+    runWorkflow(response, 'Sending the bill',
+        () => dbService.getInstance().getFinancialSRV().createBill(request.body?.orderID, request.body?.items),
+        201, (r) => ({ billID: r.billID })));
+
+/* EXAMPLE USE on the FRONTEND: Anna replaces an unpaid or disputed bill with a revised one (the old one becomes superseded)
+fetch('http://localhost:5050/insert/Bill/revise', { method: 'POST', headers: {...}, body: JSON.stringify({ billID: 7, items: [...] }) });
+*/
+app.post('/insert/Bill/revise', authenticateToken, requireContractor, (request, response) =>
+    runWorkflow(response, 'Revising the bill',
+        () => dbService.getInstance().getFinancialSRV().reviseBill(request.body?.billID, request.body?.items),
+        201, (r) => ({ billID: r.billID })));
+
+/* EXAMPLE USE on the FRONTEND: the client disputes an unpaid bill (the reason becomes the first message)
+fetch('http://localhost:5050/update/Bill/dispute', { method: 'PATCH', headers: {...}, body: JSON.stringify({ billID: 7, reason: 'Trim was not installed.' }) });
+*/
+app.patch('/update/Bill/dispute', authenticateToken, (request, response) => {
+    if (request.role !== ROLES.CLIENT) return response.status(403).json({ success: false, error: 'Only the client can dispute a bill.' });
+    return runWorkflow(response, 'Disputing the bill',
+        () => dbService.getInstance().getFinancialSRV().disputeBill(request.body?.billID, request.userNumericalID, request.body?.reason),
+        200, (r) => ({ billID: r.billID }));
+});
+
+/* EXAMPLE USE on the FRONTEND: the client pays an unpaid or disputed bill with the card on file
+fetch('http://localhost:5050/insert/Payment', { method: 'POST', headers: {...}, body: JSON.stringify({ billID: 7 }) });
+-> 201 { success, data: { billID, cardLast4 } }
+*/
+app.post('/insert/Payment', authenticateToken, (request, response) => {
+    if (request.role !== ROLES.CLIENT) return response.status(403).json({ success: false, error: 'Only the client can pay a bill.' });
+    return runWorkflow(response, 'Paying the bill',
+        () => dbService.getInstance().getFinancialSRV().payBill(request.body?.billID, request.userNumericalID),
+        201, (r) => ({ billID: r.billID, cardLast4: r.cardLast4 }));
+});
+
+// #endregion ORDER & BILLING WORKFLOW
+
 /* EXAMPLE USE on the FRONTEND
 await fetch(`http://localhost:5050/search/Bills/${batch}`, {
     method: "POST",
@@ -1444,7 +1553,8 @@ await fetch(`http://localhost:5050/search/Bills/${batch}`, {
     })
 });
 */
-app.post('/search/Bills/:batch', authenticateToken, async (request, response) => {
+app.post('/search/Bills/:batch', authenticateToken, async (request, response, next) => {
+    if (request.params.batch === 'total') return next();   // handled by POST /search/Bills/total below
     const sessionClientID = request.userNumericalID;
     const requestID = request.body?.[FLOORING_REQUEST_TC.requestID] ?? request.body?.requestID ?? null;
     const isContractor = request.role === ROLES.CONTRACTOR;

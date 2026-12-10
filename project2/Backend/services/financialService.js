@@ -1272,7 +1272,7 @@ export default class FinancialService
 
         const sql = `SELECT bi.* FROM ${BILL_ITEM_TN} bi
             WHERE bi.${billCol} IN (${placeholders})
-            ORDER BY bi.${billCol} ASC, bi.${BILL_ITEM_TC.lineNumber} ASC, bi.${BILL_ITEM_TC.billItemID} ASC
+            ORDER BY bi.${billCol} ASC, bi.${BILL_ITEM_TC.lineNumber} ASC
         `;
 
         const rows = await this.runQuery(sql, normIds);
@@ -1355,7 +1355,7 @@ export default class FinancialService
         if (!Array.isArray(bills) || bills.length === 0) return [];
 
         const rawBillIDs = bills.map((b) => sanitizeInteger(b[billIDCol] ?? b.billID, true)).filter(Boolean);
-        const dedupBillIDs = (includeItems || includePayment || includeNegotiations) ? normalizePositiveIDs(rawBillIDs): [];
+        const dedupBillIDs = (includeItems || includePayment || includeNegotiations) ? FinancialService.normalizePositiveIDs(rawBillIDs): [];
 
         const [itemsMap, paymentsMap, negotiationsMap] = await Promise.all([
             includeItems ? this.getBillItemsByBillIDs(dedupBillIDs): Promise.resolve(new Map()),
@@ -1482,7 +1482,7 @@ export default class FinancialService
         const rows = await this.runQuery(sql, normIds);
         for (const row of rows || []) 
         {
-            const qid = sanitizeInteger(row[quoteCol] ?? row.quoteID, true);
+            const qid = sanitizeInteger(row[selectCol], true);   // the quote ID or bill ID, whichever was searched
             if (!qid) continue;
 
             if (!negotiationsByQuoteBillID.has(qid)) negotiationsByQuoteBillID.set(qid, []);
@@ -1839,4 +1839,329 @@ export default class FinancialService
     { return this.runQuery(`SELECT productID, productName, manufacturer, categoryName, unitPrice, pricingUnit FROM FlooringProduct ORDER BY categoryName, productName`); }
 
     // #endregion QUOTE WORKFLOW
+
+    // #region ORDER & BILLING WORKFLOW (Part C: record the job, bill it, disputes, payment)
+    // The order is created (scheduled) when the client accepts a quote. Anna moves it to in_progress and then completed,
+    // recording the material actually used per product first (query 7 compares it with the quote). Completing the order
+    // completes the request. Anna then sends the bill; the client can dispute it (with a message) and Anna sends a revised
+    // bill (the old one becomes superseded). The client pays an unpaid or disputed bill with the card on file; the
+    // trg_payment_mark_paid trigger marks it paid.
+    static ORDER_STATUSES = Object.freeze([ 'scheduled', 'in_progress', 'completed', 'canceled' ]);
+    static FINAL_ORDER_STATUSES = Object.freeze([ 'completed', 'canceled' ]);
+    static OPEN_BILL_STATUSES = Object.freeze([ 'unpaid', 'disputed' ]);
+    static BILL_ITEM_TYPES = Object.freeze([ 'material', 'removal', 'labor', 'underlayment', 'trim', 'stairs', 'delivery',
+        'additional_material', 'subfloor_repair', 'additional_labor', 'upgrade', 'charge', 'discount', 'credit' ]);
+    static MAX_BILL_ITEMS = 60;
+
+    /** Today on the server as 'YYYY-MM-DD' (local time, like MySQL's CURDATE()). */
+    static #todayText() { return FinancialService.#storedDateText(new Date()); }
+
+    /** The order with its accepted quote, request and owner, or null. */
+    async getOrderContext(orderID)
+    {
+        const O = FinancialService.INSTALLATION_ORDER_SRV_TC; const OT = FinancialService.INSTALLATION_ORDER_SRV_TN;
+        const Q = FinancialService.QUOTE_SRV_TC; const QT = FinancialService.QUOTE_SRV_TN;
+        const id = sanitizeInteger(orderID, true);
+        if (!id) return null;
+        const rows = await this.runQuery(`
+            SELECT o.*, q.${Q.requestID} AS requestID, r.clientID AS requestClientID, r.status AS requestStatus
+            FROM ${OT} o
+            JOIN ${QT} q ON q.${Q.quoteID} = o.${O.quoteID}
+            JOIN FlooringRequest r ON r.requestID = q.${Q.requestID}
+            WHERE o.${O.orderID} = ? LIMIT 1`, [id]);
+        return rows?.[0] ?? null;
+    }
+
+    /** The material products of the order's accepted quote, with the estimated amounts (base quantity and quantity with
+     * waste), and what Anna recorded as used so far. Query 7 compares actualQuantityUsed with estimatedQuantity. */
+    async getOrderMaterialUsage(orderID)
+    {
+        const O = FinancialService.INSTALLATION_ORDER_SRV_TC;
+        const U = FinancialService.ORDER_MATERIAL_USAGE_SRV_TC; const UT = FinancialService.ORDER_MATERIAL_USAGE_SRV_TN;
+        const I = FinancialService.QUOTE_ITEM_SRV_TC; const IT = FinancialService.QUOTE_ITEM_SRV_TN;
+
+        const order = await this.getOrderContext(orderID);
+        if (!order) return null;
+
+        const planned = await this.runQuery(`
+            SELECT qi.${I.productID} AS productID, p.productName, p.pricingUnit,
+                   SUM(qi.${I.baseQuantity}) AS estimatedBaseQuantity, SUM(qi.${I.quantity}) AS estimatedQuantity, MAX(qi.${I.unitPrice}) AS unitPrice
+            FROM ${IT} qi JOIN FlooringProduct p ON p.productID = qi.${I.productID}
+            WHERE qi.${I.quoteID} = ? AND qi.${I.itemType} = 'material'
+            GROUP BY qi.${I.productID}, p.productName, p.pricingUnit
+            ORDER BY MIN(qi.${I.lineNumber})`, [order[O.quoteID]]);
+        const usage = await this.runQuery(`
+            SELECT u.*, p.productName, p.pricingUnit FROM ${UT} u JOIN FlooringProduct p ON p.productID = u.${U.productID}
+            WHERE u.${U.orderID} = ? ORDER BY p.productName`, [order[O.orderID]]);
+        return { order, planned: planned ?? [], usage: usage ?? [] };
+    }
+
+    /** Anna records the material used on the order (replaces what was recorded before). Only while the order is open.
+     * @param {{productID, installedSqFt, actualQuantityUsed}[]} rows */
+    async setOrderMaterialUsage(orderID, rows = [])
+    {
+        const O = FinancialService.INSTALLATION_ORDER_SRV_TC;
+        const U = FinancialService.ORDER_MATERIAL_USAGE_SRV_TC; const UT = FinancialService.ORDER_MATERIAL_USAGE_SRV_TN;
+
+        const order = await this.getOrderContext(orderID);
+        if (!order) return { ok: false, status: 404, errors: [ 'Installation order not found.' ] };
+        if (FinancialService.FINAL_ORDER_STATUSES.includes(order[O.status])) return { ok: false, status: 409, errors: [ `This order is ${order[O.status]}, so its material usage can no longer change.` ] };
+        if (!Array.isArray(rows) || rows.length > 30) return { ok: false, status: 400, errors: [ 'Send at most 30 material rows.' ] };
+
+        const clean = []; const errors = []; const seen = new Set();
+        rows.forEach((raw, index) => {
+            const label = `Row ${index + 1}`;
+            const productID = sanitizeInteger(raw?.[U.productID], true);
+            const installed = FinancialService.#money(raw?.[U.installedSqFt]);
+            const used = FinancialService.#money(raw?.[U.actualQuantityUsed]);
+            if (typeof productID !== 'number') { errors.push(`${label}: choose a product.`); return; }
+            if (seen.has(productID)) { errors.push(`${label}: product ${productID} is listed twice.`); return; }
+            seen.add(productID);
+            if (installed === undefined || installed <= 0) errors.push(`${label}: installed sq ft must be greater than 0.`);
+            if (used === undefined || used <= 0) errors.push(`${label}: the quantity used must be greater than 0.`);
+            clean.push([productID, installed, used]);
+        });
+        if (errors.length) return { ok: false, status: 400, errors };
+
+        if (clean.length)
+        {
+            const ids = clean.map((row) => row[0]);
+            const found = await this.runQuery(`SELECT productID FROM FlooringProduct WHERE productID IN (${ids.map(() => '?').join(', ')})`, ids);
+            const foundIDs = new Set((found ?? []).map((row) => Number(row.productID)));
+            const missing = ids.filter((id) => !foundIDs.has(id));
+            if (missing.length) return { ok: false, status: 400, errors: [ `Product ${missing.join(', ')} doesn't exist.` ] };
+        }
+
+        await this.#inTransaction(async () => {
+            await this.runQuery(`DELETE FROM ${UT} WHERE ${U.orderID} = ?`, [order[O.orderID]]);
+            if (clean.length)
+            {
+                await this.runQuery(`INSERT INTO ${UT} (${U.orderID}, ${U.productID}, ${U.installedSqFt}, ${U.actualQuantityUsed}) VALUES ${clean.map(() => '(?, ?, ?, ?)').join(', ')}`,
+                    clean.flatMap((row) => [order[O.orderID], ...row]));
+            }
+        });
+        return { ok: true, orderID: order[O.orderID] };
+    }
+
+    /** Anna updates the order: actual installation date, completion date, notes, status (send only what changed).
+     * in_progress needs an installation date; completed needs both dates (not in the future) and the material used for
+     * every material product of the quote. Completing completes the request; canceling cancels it (one transaction). */
+    async updateOrder(orderID, changes = {})
+    {
+        const O = FinancialService.INSTALLATION_ORDER_SRV_TC; const OT = FinancialService.INSTALLATION_ORDER_SRV_TN;
+        const order = await this.getOrderContext(orderID);
+        if (!order) return { ok: false, status: 404, errors: [ 'Installation order not found.' ] };
+        if (FinancialService.FINAL_ORDER_STATUSES.includes(order[O.status])) return { ok: false, status: 409, errors: [ `This order is ${order[O.status]}, so it can no longer change.` ] };
+
+        const has = (col) => changes && Object.prototype.hasOwnProperty.call(changes, col);
+        const updates = {}; const errors = [];
+        const dateField = (col, name) => {
+            if (!has(col)) return;
+            const raw = changes[col];
+            const val = raw === null || raw === '' ? null : FinancialService.#dateText(raw);
+            if (val === undefined) errors.push(`The ${name} is not a valid date.`); else updates[col] = val;
+        };
+        dateField(O.actualInstallationDate, 'installation date');
+        dateField(O.completionDate, 'completion date');
+        if (has(O.completionNotes))
+        {
+            const notes = changes[O.completionNotes];
+            if (notes !== null && notes !== undefined && typeof notes !== 'string') errors.push('Completion notes must be text.');
+            else updates[O.completionNotes] = typeof notes === 'string' && notes.trim() ? notes.trim().slice(0, 5000) : null;
+        }
+        if (has(O.status))
+        {
+            if (!FinancialService.ORDER_STATUSES.includes(changes[O.status])) errors.push('Choose a valid order status.');
+            else updates[O.status] = changes[O.status];
+        }
+        if (errors.length) return { ok: false, status: 400, errors };
+        if (!Object.keys(updates).length) return { ok: false, status: 400, errors: [ 'Nothing to update.' ] };
+
+        // Check the order as it will be after the change
+        const status = updates[O.status] ?? order[O.status];
+        const installed = has(O.actualInstallationDate) ? updates[O.actualInstallationDate] : FinancialService.#storedDateText(order[O.actualInstallationDate]);
+        const completed = has(O.completionDate) ? updates[O.completionDate] : FinancialService.#storedDateText(order[O.completionDate]);
+        const today = FinancialService.#todayText();
+
+        if (installed && completed && completed < installed) errors.push('The completion date cannot be before the installation date.');
+        if (completed && status !== 'completed') errors.push('Set a completion date only when marking the order completed.');
+        if ((status === 'in_progress' || status === 'completed') && !installed) errors.push(`Enter the actual installation date before marking the order ${status === 'completed' ? 'completed' : 'in progress'}.`);
+        if ((status === 'in_progress' || status === 'completed') && installed && installed > today) errors.push('The installation date cannot be in the future for a job that has started.');
+        if (status === 'completed')
+        {
+            if (!completed) errors.push('Enter the completion date to mark the order completed.');
+            else if (completed > today) errors.push('The completion date cannot be in the future.');
+
+            const materials = await this.getOrderMaterialUsage(order[O.orderID]);
+            const recorded = new Set(materials.usage.map((row) => Number(row.productID)));
+            const missing = materials.planned.filter((row) => !recorded.has(Number(row.productID)));
+            if (missing.length) errors.push(`Record the material used for ${missing.map((row) => row.productName).join(', ')} before completing the order.`);
+        }
+        if (errors.length) return { ok: false, status: 400, errors };
+
+        const columns = Object.keys(updates);
+        await this.#inTransaction(async () => {
+            await this.runQuery(`UPDATE ${OT} SET ${columns.map((c) => `${c} = ?`).join(', ')} WHERE ${O.orderID} = ?`, [...columns.map((c) => updates[c]), order[O.orderID]]);
+            if (status === 'completed' && order[O.status] !== 'completed')
+            { await this.runQuery(`UPDATE FlooringRequest SET status = 'completed' WHERE requestID = ?`, [order.requestID]); }
+            if (status === 'canceled' && order[O.status] !== 'canceled')
+            { await this.runQuery(`UPDATE FlooringRequest SET status = 'cancelled' WHERE requestID = ?`, [order.requestID]); }
+        });
+        return { ok: true, orderID: order[O.orderID], status };
+    }
+
+    /** The bill with its order, request and owner, or null. */
+    async getBillContext(billID)
+    {
+        const B = FinancialService.BILL_SRV_TC; const BT = FinancialService.BILL_SRV_TN;
+        const O = FinancialService.INSTALLATION_ORDER_SRV_TC; const OT = FinancialService.INSTALLATION_ORDER_SRV_TN;
+        const Q = FinancialService.QUOTE_SRV_TC; const QT = FinancialService.QUOTE_SRV_TN;
+        const id = sanitizeInteger(billID, true);
+        if (!id) return null;
+        const rows = await this.runQuery(`
+            SELECT b.*, o.${O.status} AS orderStatus, q.${Q.requestID} AS requestID, r.clientID AS requestClientID
+            FROM ${BT} b
+            JOIN ${OT} o ON o.${O.orderID} = b.${B.orderID}
+            JOIN ${QT} q ON q.${Q.quoteID} = o.${O.quoteID}
+            JOIN FlooringRequest r ON r.requestID = q.${Q.requestID}
+            WHERE b.${B.billID} = ? LIMIT 1`, [id]);
+        return rows?.[0] ?? null;
+    }
+
+    /** Checks bill lines from the bill editor and numbers them 1, 2, 3...
+     * Each: { itemType, description, quantity, unitPrice } (discounts and credits are 0 or negative). */
+    #prepareBillItems(rawItems)
+    {
+        const I = FinancialService.BILL_ITEM_SRV_TC;
+        if (!Array.isArray(rawItems) || rawItems.length === 0) return { errors: [ 'Add at least one line item.' ] };
+        if (rawItems.length > FinancialService.MAX_BILL_ITEMS) return { errors: [ `A bill can have at most ${FinancialService.MAX_BILL_ITEMS} line items.` ] };
+
+        const items = []; const errors = [];
+        rawItems.forEach((raw, index) => {
+            const label = `Line ${index + 1}`;
+            raw = raw && typeof raw === 'object' ? raw : {};
+            const itemType = typeof raw[I.itemType] === 'string' ? raw[I.itemType].trim().toLowerCase() : '';
+            if (!FinancialService.BILL_ITEM_TYPES.includes(itemType)) { errors.push(`${label}: choose a valid item type.`); return; }
+            const description = typeof raw[I.description] === 'string' ? raw[I.description].trim().slice(0, 500) : '';
+            if (!description) errors.push(`${label}: enter a description.`);
+            const quantity = FinancialService.#money(raw[I.quantity]);
+            if (quantity === undefined || quantity <= 0) errors.push(`${label}: the quantity must be greater than 0.`);
+            const unitPrice = FinancialService.#money(raw[I.unitPrice]);
+            const negativeType = itemType === 'discount' || itemType === 'credit';
+            if (unitPrice === undefined) errors.push(`${label}: enter a unit price.`);
+            else if (negativeType && unitPrice > 0) errors.push(`${label}: a ${itemType}'s unit price must be 0 or negative (e.g. -150).`);
+            else if (!negativeType && unitPrice < 0) errors.push(`${label}: the unit price cannot be negative (use a discount or credit line instead).`);
+            items.push({ [I.lineNumber]: index + 1, [I.itemType]: itemType, [I.description]: description, [I.quantity]: quantity, [I.unitPrice]: unitPrice });
+        });
+        return errors.length ? { errors } : { items };
+    }
+
+    async #insertBill(orderID, items)
+    {
+        const B = FinancialService.BILL_SRV_TC; const BT = FinancialService.BILL_SRV_TN;
+        const I = FinancialService.BILL_ITEM_SRV_TC; const IT = FinancialService.BILL_ITEM_SRV_TN;
+        const inserted = await this.runQuery(`INSERT INTO ${BT} (${B.orderID}, ${B.status}) VALUES (?, 'unpaid')`, [orderID]);
+        const billID = inserted.insertId;
+        const cols = [I.billID, I.lineNumber, I.itemType, I.description, I.quantity, I.unitPrice];
+        await this.runQuery(`INSERT INTO ${IT} (${cols.join(', ')}) VALUES ${items.map(() => `(${cols.map(() => '?').join(', ')})`).join(', ')}`,
+            items.flatMap((item) => [billID, ...cols.slice(1).map((col) => item[col])]));
+        return billID;
+    }
+
+    /** Anna sends the bill for a completed order. An order has one current bill; changes go through a revision. */
+    async createBill(orderID, rawItems = [])
+    {
+        const O = FinancialService.INSTALLATION_ORDER_SRV_TC;
+        const B = FinancialService.BILL_SRV_TC; const BT = FinancialService.BILL_SRV_TN;
+        const order = await this.getOrderContext(orderID);
+        if (!order) return { ok: false, status: 404, errors: [ 'Installation order not found.' ] };
+        if (order[O.status] !== 'completed') return { ok: false, status: 409, errors: [ `The order is ${String(order[O.status]).replace('_', ' ')}. Mark it completed before sending the bill.` ] };
+
+        const current = await this.runQuery(`SELECT ${B.billID}, ${B.status} FROM ${BT} WHERE ${B.orderID} = ? AND ${B.status} <> 'superseded' LIMIT 1`, [order[O.orderID]]);
+        if (current?.[0]) return { ok: false, status: 409, errors: [ `This order already has bill #${current[0][B.billID]} (${current[0][B.status]}). Revise that bill instead.` ] };
+
+        const result = this.#prepareBillItems(rawItems);
+        if (result.errors) return { ok: false, status: 400, errors: result.errors };
+
+        const billID = await this.#inTransaction(() => this.#insertBill(order[O.orderID], result.items));
+        return { ok: true, billID };
+    }
+
+    /** Anna replaces an unpaid or disputed bill with a revised one; the old bill becomes superseded. */
+    async reviseBill(billID, rawItems = [])
+    {
+        const B = FinancialService.BILL_SRV_TC; const BT = FinancialService.BILL_SRV_TN;
+        const bill = await this.getBillContext(billID);
+        if (!bill) return { ok: false, status: 404, errors: [ 'Bill not found.' ] };
+        if (!FinancialService.OPEN_BILL_STATUSES.includes(bill[B.status])) return { ok: false, status: 409, errors: [ `Bill #${bill[B.billID]} is ${bill[B.status]}, so it can't be revised.` ] };
+
+        const result = this.#prepareBillItems(rawItems);
+        if (result.errors) return { ok: false, status: 400, errors: result.errors };
+
+        const newID = await this.#inTransaction(async () => {
+            await this.runQuery(`UPDATE ${BT} SET ${B.status} = 'superseded' WHERE ${B.billID} = ?`, [bill[B.billID]]);
+            return this.#insertBill(bill[B.orderID], result.items);
+        });
+        return { ok: true, billID: newID };
+    }
+
+    /** The owning client disputes an unpaid bill; the reason becomes the first message of the bill's negotiation. */
+    async disputeBill(billID, clientID, reason)
+    {
+        const B = FinancialService.BILL_SRV_TC; const BT = FinancialService.BILL_SRV_TN;
+        const N = FinancialService.NEGOTIATION_SRV_TC; const NT = FinancialService.NEGOTIATION_SRV_TN;
+        const bill = await this.getBillContext(billID);
+        if (!bill || Number(bill.requestClientID) !== sanitizeInteger(clientID, true)) return { ok: false, status: 404, errors: [ 'Bill not found.' ] };
+        if (bill[B.status] !== 'unpaid') return { ok: false, status: 409, errors: [ `This bill is ${bill[B.status]}, so it can't be disputed.` ] };
+
+        const text = typeof reason === 'string' ? reason.trim() : '';
+        if (!text) return { ok: false, status: 400, errors: [ 'Explain what is wrong with the bill.' ] };
+        if (text.length > FinancialService.MAX_MESSAGE_LENGTH) return { ok: false, status: 400, errors: [ `Keep it under ${FinancialService.MAX_MESSAGE_LENGTH} characters.` ] };
+
+        await this.#inTransaction(async () => {
+            await this.runQuery(`UPDATE ${BT} SET ${B.status} = 'disputed' WHERE ${B.billID} = ?`, [bill[B.billID]]);
+            await this.runQuery(`INSERT INTO ${NT} (${N.billID}, ${N.sender}, ${N.messageText}) VALUES (?, 'client', ?)`, [bill[B.billID], text]);
+        });
+        return { ok: true, billID: bill[B.billID] };
+    }
+
+    /** A negotiation message on an unpaid or disputed bill (client who owns it, or Anna). */
+    async addBillMessage(billID, sender, clientID, messageText)
+    {
+        const B = FinancialService.BILL_SRV_TC;
+        const N = FinancialService.NEGOTIATION_SRV_TC; const NT = FinancialService.NEGOTIATION_SRV_TN;
+        const bill = await this.getBillContext(billID);
+        if (!bill || (sender === 'client' && Number(bill.requestClientID) !== sanitizeInteger(clientID, true))) return { ok: false, status: 404, errors: [ 'Bill not found.' ] };
+        if (!FinancialService.OPEN_BILL_STATUSES.includes(bill[B.status])) return { ok: false, status: 409, errors: [ `This bill is ${bill[B.status]}, so its negotiation is closed.` ] };
+
+        const text = typeof messageText === 'string' ? messageText.trim() : '';
+        if (!text) return { ok: false, status: 400, errors: [ 'Type a message first.' ] };
+        if (text.length > FinancialService.MAX_MESSAGE_LENGTH) return { ok: false, status: 400, errors: [ `Messages can be at most ${FinancialService.MAX_MESSAGE_LENGTH} characters.` ] };
+
+        const inserted = await this.runQuery(`INSERT INTO ${NT} (${N.billID}, ${N.sender}, ${N.messageText}) VALUES (?, ?, ?)`, [bill[B.billID], sender, text]);
+        return { ok: true, negotiationID: inserted.insertId };
+    }
+
+    /** The owning client pays an unpaid or disputed bill with the card on file (refused if the card has expired).
+     * trg_payment_check guards the status again, and trg_payment_mark_paid marks the bill paid. */
+    async payBill(billID, clientID)
+    {
+        const B = FinancialService.BILL_SRV_TC;
+        const P = FinancialService.PAYMENT_SRV_TC; const PT = FinancialService.PAYMENT_SRV_TN;
+        const owner = sanitizeInteger(clientID, true);
+        const bill = await this.getBillContext(billID);
+        if (!bill || Number(bill.requestClientID) !== owner) return { ok: false, status: 404, errors: [ 'Bill not found.' ] };
+        if (!FinancialService.OPEN_BILL_STATUSES.includes(bill[B.status])) return { ok: false, status: 409, errors: [ `This bill is ${bill[B.status]}, so it can't be paid.` ] };
+
+        const cards = await this.runQuery(`SELECT cardNumber, cardExpiration, cardExpiration < CURDATE() AS expired FROM Client WHERE clientID = ? LIMIT 1`, [owner]);
+        const card = cards?.[0];
+        if (!card || !String(card.cardNumber ?? '').trim()) return { ok: false, status: 409, errors: [ 'There is no card on file. Add one on your dashboard first.' ] };
+        if (Number(card.expired)) return { ok: false, status: 409, errors: [ 'The card on file has expired. Update it on your dashboard, then pay the bill.' ] };
+
+        await this.runQuery(`INSERT INTO ${PT} (${P.billID}) VALUES (?)`, [bill[B.billID]]);
+        const digits = String(card.cardNumber).replace(/\D/g, '');
+        return { ok: true, billID: bill[B.billID], cardLast4: digits.slice(-4) };
+    }
+
+    // #endregion ORDER & BILLING WORKFLOW
 }
