@@ -225,9 +225,11 @@ function createPortalActionsCell(row)
     const projID = row.projectID ?? row.requestID ?? null;
     const addrID = row[ADDRESS_TC.serviceAddressID] ?? row[ADDRESS_TC.addressID] ?? row.serviceAddressID ?? row.addressID ?? null;
 
-    if (projID != null && String(projID).trim() !== "") {
+    if (projID != null && String(projID).trim() !== "") 
+    {
         const projLink = document.createElement("a");
         projLink.href = `../Flooring/flooringProjectDetails.html?flooringProjectID=${encodeURIComponent(projID)}`;
+        projLink.target = "_blank";
         projLink.textContent = "[View Project Details]";
         projLink.className = "action-link";
         wrapper.appendChild(projLink);
@@ -240,6 +242,7 @@ function createPortalActionsCell(row)
 
         const addrLink = document.createElement("a");
         addrLink.href = `../Dashboard/addressView.html?${encodeURIComponent(ADDRESS_TC.addressID)}=${encodeURIComponent(addrID)}`;
+        addrLink.target = "_blank";
         addrLink.textContent = "[View Address Details]";
         addrLink.className = "action-link";
         wrapper.appendChild(addrLink);
