@@ -34,18 +34,6 @@ app.use(express.urlencoded({extended: false}));
 // const UPDATE_THRESHOLD_MS = 2 * 60 * 1000; // Update when necessary, 2 minute update threshold
 
 // #region CLEANUP
-
-/* // Inefficient, O(N)
-setInterval(() => {
-    const now = Date.now();
-    for (const [token, session] of activeUserSessions.entries()) // Parse through the active sessions to see 
-    {
-        if (now - session.lastActive > SESSION_TIMEOUT_MS) 
-        { activeUserSessions.delete(token); }
-    }
-}, 120 * 1000); // Run every two minutes, if session has been inactive for longer than 10.5 minutes, PERISH IT
-*/
-
 const sessionBuckets = new SessionExpirationBuckets(BUCKET_MS);
 
 setInterval(() => {
