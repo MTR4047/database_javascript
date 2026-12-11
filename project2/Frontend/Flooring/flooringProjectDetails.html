@@ -587,5 +587,11 @@
     <script type="module" src="./roomsAndPhotos.js"></script> <!-- Photo & Room Breakdown section -->
     <script type="module" src="./quotesSection.js"></script> <!-- Quotes, installation order and quote negotiation -->
     <script type="module" src="./billsSection.js"></script> <!-- Bills, payment and bill negotiation -->
+    <script type="module">
+        import { initSessionManager } from "../../Public/sessionMGMT.js";
+
+        if (document.readyState === "loading") { document.addEventListener("DOMContentLoaded", () => { initSessionManager(); }); } 
+        else { initSessionManager(); }
+    </script>
 </body>
 </html>

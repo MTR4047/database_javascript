@@ -130,5 +130,11 @@
     </main>
 
     <script type="module" src="./newFlooringRequest.js"></script>
+    <script type="module">
+        import { initSessionManager } from "../../Public/sessionMGMT.js";
+
+        if (document.readyState === "loading") { document.addEventListener("DOMContentLoaded", () => { initSessionManager(); }); } 
+        else { initSessionManager(); }
+    </script>
 </body>
 </html>

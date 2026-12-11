@@ -162,7 +162,8 @@ function setupActivityListeners() {
 async function validateSessionOnLoad() 
 {
     const token = sessionStorage.getItem(SSID_USER_TOKEN);
-    const storedUsername = sessionStorage.getItem('username');
+    const storedUsername = sessionStorage.getItem(SSID_USER_ID);
+    // const storedUsername = sessionStorage.getitem("username");
 
     if (!token || !storedUsername) 
     { handleSessionExpiration('Please sign in to continue.'); return false; }
@@ -273,10 +274,10 @@ export async function initSessionManager()
 
 <!-- Notice type="module" is required -->
 <script type="module">
-    import { initSessionManager } from './sessionManager.js'; // Example import
+    import { initSessionManager } from "../../Public/sessionMGMT.js";
 
-    // Initialize session protection on DOM load
-    document.addEventListener('DOMContentLoaded', () => { initSessionManager(); });
+    if (document.readyState === "loading") { document.addEventListener("DOMContentLoaded", () => { initSessionManager(); }); } 
+    else { initSessionManager(); }
 </script>
 
 */
