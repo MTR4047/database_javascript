@@ -147,7 +147,7 @@ function renderPrimaryAddress(addr)
 
     if (stateEl) 
     {
-        populateStateDropdown(stateEl, US_States);
+        populateStateDropdown(stateEl);
         stateEl.value = addr?.[ADDRESS_TC.state] ?? addr?.state ?? "";
     }
 

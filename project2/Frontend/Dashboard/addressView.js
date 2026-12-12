@@ -10,7 +10,8 @@ const state = {
     addressID: getAddressIdFromUrl(),
     currentPage: 1,
     hasNextPage: false,
-    renderedRows: [] // { tr, row }
+    renderedRows: [], // { tr, row }
+    statuses: []
 };
 
 function getAddressIdFromUrl() {

@@ -1,6 +1,6 @@
 import { QUOTE_ITEM_TC, QUOTE_ITEM_TN, QUOTE_TC, QUOTE_TN, QUOTE_ITEM_TC_ALIAS, QUOTE_TC_ALIAS, ADDRESS_TC, sanitizeInteger, FLOORING_REQUEST_TC } from "../../Public/constants.js";
 import { fetchActiveRole, getDashboardUrl, removeSessionStorageContents, ROLES, signOutBackend, SSID_USER_ID, SSID_USER_TOKEN } from "../../Public/sessionMGMT.js";
-import { createCellContent, formatHeaderLabel, setBanner, setupHeaderUI, updatePaginationUI } from "../Stylesheets/generalUIElements.js";
+import { createCellContent, formatHeaderLabel, setBanner, setupHeaderUI, updatePaginationUI, populateStateDropdown } from "../Stylesheets/generalUIElements.js";
 import { refreshRoomsAndPhotos } from "./roomsAndPhotos.js";
 
 async function checkExistingSession() {
@@ -210,6 +210,8 @@ function renderAddressDetails(addressData)
         "addr-postal-code": addr[ADDRESS_TC.postalCode] ?? addr.postalCode ?? addr.zipCode ?? "—",
         "addr-country": "USA"
     };
+
+    populateStateDropdown(addr_state)
 
     for (const [id, val] of Object.entries(fields)) {
         const el = document.getElementById(id);
