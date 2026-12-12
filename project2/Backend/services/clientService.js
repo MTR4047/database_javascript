@@ -217,6 +217,23 @@ export default class ClientService
             const invalidAddr = Boolean(!transformedStreet || !transformedCity || !transformedState || !transformedPostalCode);
             const invalidCC = Boolean(!transformedCardNumber || !transformedCardCVV || !transformedCardExpiry);
 
+            /*
+            console.log('Transformed registration fields:', {
+                transformedUserID,
+                hasPassword: Boolean(transformedPassword),
+                transformedFirstName,
+                transformedLastName,
+                transformedPhoneNumber,
+                transformedStreet,
+                transformedState,
+                transformedCity,
+                transformedPostalCode,
+                transformedCardNumber,
+                transformedCardCVV,
+                transformedCardExpiry
+            });
+            */
+
             if (invalidClnt || invalidAddr || invalidCC) { return false; }
 
             // 2. Start transaction
@@ -225,7 +242,7 @@ export default class ClientService
             // 3. Resolve existing addressID or create a new Address row on this connection
             let addressID = await this.checkAddressIDByContents(transformedStreet, transformedCity, transformedState, transformedPostalCode);
 
-            if (addressID === null) 
+            if (addressID == null) 
             {
                 const insertedAddress = await this.insertNewAddress(transformedStreet, transformedCity, transformedState, transformedPostalCode);
 

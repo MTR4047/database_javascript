@@ -36,6 +36,22 @@ function formatCardExpiryParts(mmValue, yyValue)
     return `${mm}/${yy}`;
 }
 
+/** Converts 2-digit month (1-12) and 2-digit year (00-99) into a Date object. Defaults to the last calendar day of the expiration month (e.g. 12/33 -> 2033-12-31). */
+export function buildCardExpirationDate(mmValue, yyValue, { endOfMonth = true } = {}) 
+{
+    const month = Number(mmValue);
+    const year2 = Number(yyValue);
+
+    if (!Number.isInteger(month) || month < 1 || month > 12) return undefined;
+    if (!Number.isInteger(year2) || year2 < 0 || year2 > 99) return undefined;
+
+    const fullYear = 2000 + year2;
+    // JS Date month is 0-indexed (0..11). Day 0 of (month) gives the last day of (month - 1).
+    const date = endOfMonth ? new Date(fullYear, month, 0): new Date(fullYear, month - 1, 1);
+
+    return Number.isNaN(date.getTime()) ? undefined : date;
+}
+
 function clearErrors() { if (loginErrorMsg) loginErrorMsg.textContent = ''; if (registerErrorMsg) registerErrorMsg.textContent = ''; }
 function showLoginError(msg) { if (loginErrorMsg) loginErrorMsg.textContent = msg; }
 function showRegisterError(msg) { if (registerErrorMsg) registerErrorMsg.textContent = msg; }
@@ -117,7 +133,7 @@ registerForm.onsubmit = async function(e)
 
     const expMM = document.querySelector('#reg-card-exp-mm').value.trim();
     const expYY = document.querySelector('#reg-card-exp-yy').value.trim();
-    const cardExpiration = formatCardExpiryParts(expMM, expYY);
+    const cardExpiration = buildCardExpirationDate(expMM, expYY);
 
     if (!cardExpiration) {
         showRegisterError('Please enter a valid expiration month (MM) and year (YY).');
