@@ -1,6 +1,6 @@
-import { ADDRESS_TC, CLIENT_TC, tableLimit } from "../../Public/constants.js";
+import { ADDRESS_TC, CLIENT_TC, tableLimit, US_States } from "../../Public/constants.js";
 import { getDashboardUrl, SSID_USER_TOKEN, SSID_USER_ID, fetchActiveRole, ROLES, fetchActiveClientID } from "../../Public/sessionMGMT.js";
-import { createCellContent, formatHeaderLabel, getCheckedStatuses, setBanner, setRefreshHighlighted, setupHeaderUI, syncFilterDirtyState, updatePaginationUI } from "../Stylesheets/generalUIElements.js";
+import { createCellContent, formatHeaderLabel, getCheckedStatuses, setBanner, setRefreshHighlighted, setupHeaderUI, syncFilterDirtyState, updatePaginationUI, populateStateDropdown } from "../Stylesheets/generalUIElements.js";
 
 const MASKED_CARD_RE = /^\*+\d{4}$/;
 const MASKED_CVV_RE = /^\*+$/;
@@ -142,9 +142,14 @@ function renderPrimaryAddress(addr)
 
     if (streetEl) streetEl.value = addr?.[ADDRESS_TC.street] ?? addr?.street ?? "";
     if (cityEl) cityEl.value = addr?.[ADDRESS_TC.city] ?? addr?.city ?? "";
-    if (stateEl) stateEl.value = addr?.[ADDRESS_TC.state] ?? addr?.state ?? "";
     if (postalEl) postalEl.value = addr?.[ADDRESS_TC.postalCode] ?? addr?.postalCode ?? "";
     if (countryEl) countryEl.value = "United States";
+
+    if (stateEl) 
+    {
+        populateStateDropdown(stateEl, US_States);
+        stateEl.value = addr?.[ADDRESS_TC.state] ?? addr?.state ?? "";
+    }
 
     if (projectSlot) 
     {
@@ -442,6 +447,8 @@ async function sendClientUpdateDetails(section, updates, messageElementId)
                 updates
             })
         });
+
+        // console.log(updates);
     } 
     catch (err) 
     {
@@ -522,6 +529,8 @@ function bindProfileAndCardEvents()
             [CLIENT_TC.email]: email,
             [CLIENT_TC.phoneNumber]: phoneNumber
         };
+
+        // console.log(updates);
 
         const newPassEl = document.getElementById("new-password-input");
         const newPassword = newPassEl?.value || "";

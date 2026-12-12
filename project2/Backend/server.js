@@ -336,7 +336,8 @@ app.post("/client/updateDetails", authenticateToken, async (request, response) =
         if (section === "profile") 
         {
             const allowedProfile = {};
-            if (updates[CLIENT_TC.name] !== undefined) allowedProfile[CLIENT_TC.name] = updates[CLIENT_TC.name];
+            if (updates[CLIENT_TC.firstName] !== undefined) allowedProfile[CLIENT_TC.firstName] = updates[CLIENT_TC.firstName];
+            if (updates[CLIENT_TC.lastName] !== undefined) allowedProfile[CLIENT_TC.lastName] = updates[CLIENT_TC.lastName];
             if (updates[CLIENT_TC.email] !== undefined) allowedProfile[CLIENT_TC.email] = updates[CLIENT_TC.email];
             if (updates[CLIENT_TC.phoneNumber] !== undefined) allowedProfile[CLIENT_TC.phoneNumber] = updates[CLIENT_TC.phoneNumber];
 

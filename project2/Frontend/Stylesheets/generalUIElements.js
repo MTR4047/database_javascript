@@ -77,6 +77,22 @@ export function createCellContent(columnKey, value)
     return document.createTextNode(String(value));
 }
 
+export function populateStateDropdown(selectEl, statesMap) 
+{
+    if (!selectEl || !statesMap) return;
+
+    const fragment = document.createDocumentFragment();
+
+    for (const [code, name] of statesMap.entries()) {
+        const option = document.createElement('option');
+        option.value = code; // e.g. "MI"
+        option.textContent = `${code} - ${name}`; // or just `name`
+        fragment.appendChild(option);
+    }
+
+    selectEl.appendChild(fragment);
+}
+
 function createClientDashboardLink(clientID) 
 { return `../Dashboard/clientDashboard.html?${CLIENT_TC.clientID}=${encodeURIComponent(clientID)}`; }
 
