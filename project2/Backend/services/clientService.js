@@ -346,9 +346,8 @@ export default class ClientService
         const rows = await this.runQuery(sql, [cleanClientID]);
         const row = rows[0] || null;
         if (!row) return null;
-
-
-        const last4 = row[CLIENT_TC.cardNumber] ? String(row[CLIENT_TC.cardLast4]).slice(-4) : "";
+        
+        const last4 = row[CLIENT_TC.cardNumber] ? String(row[CLIENT_TC.cardNumber]).slice(-4) : "";
         return {
             ...row,
             [CLIENT_TC.cardNumber]: `*${last4}`,

@@ -3,6 +3,7 @@ import { CLIENT_TC, userID_alias } from "./constants.js";
 export const SESSION_TIMEOUT_MS = 10.5 * 60 * 1000; // 10.5 minutes max limit
 export const UPDATE_THRESHOLD_MS = 2 * 60 * 1000; // Update when necessary, 2 minute update threshold
 export const CHECK_INTERVAL_MS = 60 * 1000; // Check every 1 minute
+const ACTIVITY_WRITE_THROTTLE_MS = 5000; // Avoid excessive sessionStorage writes during rapid scroll/touch
 export const BUCKET_MS = 60 * 1000; // 1-minute buckets
 
 // What the session storage holds
@@ -87,13 +88,29 @@ export class SessionExpirationBuckets
 
 // #endregion
 
+
 // #region Core expiration handler
+function getFrontendIndexUrl() {
+    const pathname = window.location.pathname || "";
+    const frontendMarker = "/Frontend/";
+    const markerIndex = pathname.toLowerCase().indexOf(frontendMarker.toLowerCase());
+
+    if (markerIndex !== -1) {
+        // Keeps "/database_javascript/project2/Frontend/" regardless of deeper subfolders like "/Dashboard/" or "/ProjectDetails/"
+        const frontendBase = pathname.slice(0, markerIndex + frontendMarker.length);
+        return `${window.location.origin}${frontendBase}index.html`;
+    }
+
+    // Fallback if opened from a path without "/Frontend/"
+    return `${window.location.origin}/database_javascript/project2/Frontend/index.html`;
+}
+
 export function handleSessionExpiration(message = 'Session expired. Please sign in again.') 
 {
     removeSessionStorageContents();
     
     alert(message);
-    window.location.href = '/Frontend/index.html';
+    window.location.href = getFrontendIndexUrl();
 }
 
 export function removeSessionStorageContents()
@@ -148,16 +165,6 @@ export async function fetchActiveClientID(token, username)
     { console.error('Session role lookup error:', err); return null; }
 }
 
-// #endregion
-
-// #region User Activity
-// Track user activity and update timestamp in sessionStorage, this is for LOCAL tracking! GLOBAL tracking is also handled on the server as well.
-function setupActivityListeners() {
-    ['keydown', 'click', 'scroll', 'touchstart'].forEach(event => {
-        window.addEventListener(event, () => { sessionStorage.setItem(SSID_USER_LAST_ACTIVE, Date.now()); }, { passive: true });
-    });
-}
-
 // Validate session with the backend on page load
 async function validateSessionOnLoad() 
 {
@@ -187,6 +194,23 @@ async function validateSessionOnLoad()
         console.error('Error validating session: ', error);
         return false;
     }
+}
+
+// #endregion
+
+// #region User Activity
+// Track user activity and update timestamp in sessionStorage, this is for LOCAL tracking! GLOBAL tracking is also handled on the server as well.
+function setupActivityListeners() {
+    let lastWriteAt = 0;
+
+    const recordActivity = () => {
+        const now = Date.now();
+        if (now - lastWriteAt >= ACTIVITY_WRITE_THROTTLE_MS) { lastWriteAt = now; sessionStorage.setItem(SSID_USER_LAST_ACTIVE, now); }
+    };
+
+    ['keydown', 'click', 'pointerdown', 'focusin', 'scroll', 'touchstart'].forEach((eventName) => {
+        window.addEventListener(eventName, recordActivity, { passive: true });
+    });
 }
 
 // Start the background heartbeat/ping interval
