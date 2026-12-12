@@ -11,7 +11,8 @@ const state = {
     currentPage: 1,
     hasNextPage: false,
     renderedRows: [], // { tr, row }
-    statuses: []
+    statuses: [],
+    appliedStatuses: []
 };
 
 function getAddressIdFromUrl() {
