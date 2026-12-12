@@ -1,12 +1,28 @@
 import { ADDRESS_TC, CLIENT_TC, US_States, userID_alias } from "../Public/constants.js";
 import { fetchActiveRole, getDashboardUrl, removeSessionStorageContents, signOutBackend, SSID_USER_ID, SSID_USER_LAST_ACTIVE, SSID_USER_TOKEN } from "../Public/sessionMGMT.js";
 
-
 const loginForm = document.querySelector('#user-sign-in');
 const registerForm = document.querySelector('#user-register');
 const loginErrorMsg = document.querySelector('#login-error-message');
 const registerErrorMsg = document.querySelector('#register-error-message');
 const stateSelect = document.querySelector('#reg-state'); 
+
+// Some import issue
+function populateStateDropdown(selectEl, statesMap) 
+{
+    if (!selectEl || !statesMap) return;
+
+    const fragment = document.createDocumentFragment();
+
+    for (const [code, name] of statesMap.entries()) {
+        const option = document.createElement('option');
+        option.value = code; // e.g. "MI"
+        option.textContent = `${code} - ${name}`; // or just `name`
+        fragment.appendChild(option);
+    }
+
+    selectEl.appendChild(fragment);
+}
 
 /** Converts 2-digit month (1-12) and 2-digit year (00-99) into a Date object. Defaults to the last calendar day of the expiration month (e.g. 12/33 -> 2033-12-31). */
 export function buildCardExpirationDate(mmValue, yyValue, { endOfMonth = true } = {}) 
@@ -63,7 +79,7 @@ async function checkExistingSession()
 
 // Run check on initial page load; Run check on pageshow event (handles browser Back/Forward cache in modern browsers)
 window.addEventListener('DOMContentLoaded', () => {
-    popul(stateSelect, US_States);
+    populateStateDropdown(stateSelect, US_States);
     console.log("index.js loaded; registerForm =", registerForm);
     checkExistingSession();
 });
