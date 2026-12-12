@@ -1,4 +1,4 @@
-import { ADDRESS_TC, CLIENT_TC, FLOORING_PRODUCT_TC, FLOORING_REQUEST_TC } from "../../Public/constants.js";
+import { ADDRESS_TC, CLIENT_TC, FLOORING_PRODUCT_TC, FLOORING_REQUEST_TC, US_States } from "../../Public/constants.js";
 import { removeSessionStorageContents, signOutBackend, SSID_USER_ID, SSID_USER_TOKEN } from "../../Public/sessionMGMT.js";
 
 export function updatePaginationUI(paginationContainerSelector, currentPage, hasNextPage) 
@@ -77,7 +77,7 @@ export function createCellContent(columnKey, value)
     return document.createTextNode(String(value));
 }
 
-export function populateStateDropdown(selectEl, statesMap) 
+export function populateStateDropdown(selectEl, statesMap = US_States) 
 {
     if (!selectEl || !statesMap) return;
 

@@ -8,7 +8,7 @@ const registerErrorMsg = document.querySelector('#register-error-message');
 const stateSelect = document.querySelector('#reg-state'); 
 
 // Some import issue
-function populateStateDropdown(selectEl, statesMap) 
+function populateStateDropdown(selectEl, statesMap = US_States) 
 {
     if (!selectEl || !statesMap) return;
 
@@ -79,7 +79,7 @@ async function checkExistingSession()
 
 // Run check on initial page load; Run check on pageshow event (handles browser Back/Forward cache in modern browsers)
 window.addEventListener('DOMContentLoaded', () => {
-    populateStateDropdown(stateSelect, US_States);
+    populateStateDropdown(stateSelect);
     console.log("index.js loaded; registerForm =", registerForm);
     checkExistingSession();
 });

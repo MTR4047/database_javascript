@@ -1,6 +1,6 @@
 import { ADDRESS_TC, CLIENT_TC, tableLimit, US_States } from "../../Public/constants.js";
 import { getDashboardUrl, SSID_USER_TOKEN, SSID_USER_ID, fetchActiveRole, ROLES, fetchActiveClientID } from "../../Public/sessionMGMT.js";
-import { createCellContent, formatHeaderLabel, getCheckedStatuses, setBanner, setRefreshHighlighted, setupHeaderUI, syncFilterDirtyState, updatePaginationUI, populateStateDropdown } from "../Stylesheets/generalUIElements.js";
+import { createCellContent, formatHeaderLabel, getCheckedStatuses, populateStateDropdown, setBanner, setRefreshHighlighted, setupHeaderUI, syncFilterDirtyState, updatePaginationUI } from "../Stylesheets/generalUIElements.js";
 
 const MASKED_CARD_RE = /^\*+\d{4}$/;
 const MASKED_CVV_RE = /^\*+$/;
