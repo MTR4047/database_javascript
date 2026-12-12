@@ -2,7 +2,7 @@ import { ADDRESS_TC, CLIENT_TC, US_States, userID_alias } from "../Public/consta
 import { fetchActiveRole, getDashboardUrl, removeSessionStorageContents, signOutBackend, SSID_USER_ID, SSID_USER_LAST_ACTIVE, SSID_USER_TOKEN } from "../Public/sessionMGMT.js";
 
 const loginForm = document.querySelector('#user-sign-in');
-const registerForm = document.querySelector('#register-button');
+const registerForm = document.querySelector('#user-register');
 const loginErrorMsg = document.querySelector('#login-error-message');
 const registerErrorMsg = document.querySelector('#register-error-message');
 const stateSelect = document.querySelector('#reg-state'); 
@@ -76,6 +76,7 @@ async function checkExistingSession()
 // Run check on initial page load; Run check on pageshow event (handles browser Back/Forward cache in modern browsers)
 window.addEventListener('DOMContentLoaded', () => {
     populateStateDropdown(stateSelect, US_States);
+    console.log("index.js loaded; registerForm =", registerForm);
     checkExistingSession();
 });
 window.addEventListener('pageshow', (event) => { if (event.persisted) { checkExistingSession(); }} );
@@ -124,8 +125,9 @@ registerForm.onsubmit = async function(e)
     }
 
     const registrationPayload = {
-        [userID_alias]: document.querySelector('#reg-email').value.trim(),
+        [userID_alias]: document.querySelector('#reg-email').value.trim(),        
         [CLIENT_TC.password]: document.querySelector('#reg-password').value.trim(),
+        password: document.querySelector('#reg-password').value.trim(),
         clientDetails :{
             [CLIENT_TC.firstName]: document.querySelector('#reg-first-name').value.trim(),
             [CLIENT_TC.lastName]: document.querySelector('#reg-last-name').value.trim(),
@@ -143,6 +145,8 @@ registerForm.onsubmit = async function(e)
             [CLIENT_TC.cardExpiration]: cardExpiration
         }
     };
+
+    console.log(registrationPayload);
 
     try {
         const response = await fetch('http://localhost:5050/insert/Clients', {

@@ -241,11 +241,13 @@ export async function signOutBackend(token, user)
             },
             body: JSON.stringify({ [userID_alias]: user })
         });
-
+        
         if (!response.ok) { console.warn('Backend sign-out returned status:', response.status); }
     } 
     catch (err) 
     { console.error('Backend sign-out notification error:', err); }
+    finally 
+    { removeSessionStorageContents(); }
 }
 
 export const ROLE_DASHBOARD_MAP = Object.freeze({
