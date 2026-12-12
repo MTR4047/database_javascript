@@ -126,7 +126,7 @@ registerForm.onsubmit = async function(e)
 
     const registrationPayload = {
         [userID_alias]: document.querySelector('#reg-email').value.trim(),        
-        [CLIENT_TC.password]: document.querySelector('#reg-password').value.trim(),
+        // [CLIENT_TC.password]: document.querySelector('#reg-password').value.trim(),
         password: document.querySelector('#reg-password').value.trim(),
         clientDetails :{
             [CLIENT_TC.firstName]: document.querySelector('#reg-first-name').value.trim(),
